@@ -3,6 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
+import { requestDeliveredBy } from '@/components/orders/DeliveredByPrompt';
+
+/** The user closed the "who delivered" prompt; the status change was not sent. */
+export class DeliveredByCancelledError extends Error {
+  constructor() {
+    super('Delivery confirmation cancelled');
+    this.name = 'DeliveredByCancelledError';
+  }
+}
 
 const HEAVY_QUERY_OPTIONS = {
   staleTime: 60 * 1000,
@@ -104,6 +113,8 @@ export interface OrderFilters {
   /** Comma-separated statuses: PENDING,REPORTED,IN_PROCESS,DELIVERED,RETURNED */
   statuses?: string;
   isPaid?: "true" | "false";
+  /** Livreur credited with the delivery ("none" = no livreur) */
+  deliveredByUserId?: string | number;
   variantId?: string;
   confirmationUserId?: string | number;
   city?: string;
@@ -302,6 +313,9 @@ export interface LivreurStats {
   todayDelivered: number;
   allPending: number;
   allReported?: number;
+  deliveredAmountMonth?: number;
+  unpaidCount?: number;
+  unpaidAmount?: number;
   deliveryRate: number;
 }
 
@@ -373,6 +387,8 @@ export interface OrderStatusUpdate {
   /** YYYY-MM-DD — required when moving to REPORTED */
   reportedUntil?: string;
   reportReason?: string;
+  /** Livreur credited when ADMIN / SUIVI marks DELIVERED (required if the service has 2+ livreurs) */
+  deliveredByUserId?: number | null;
 }
 
 export const useUpdateOrderStatus = () => {
@@ -380,8 +396,24 @@ export const useUpdateOrderStatus = () => {
   
   return useMutation({
     mutationFn: async (data: OrderStatusUpdate) => {
-      const { data: response } = await api.patch(`/orders/${data.id}/status`, data);
-      return response;
+      try {
+        const { data: response } = await api.patch(`/orders/${data.id}/status`, data);
+        return response;
+      } catch (error: any) {
+        const body = error?.response?.data;
+        if (body?.code !== 'DELIVERED_BY_REQUIRED' || !Array.isArray(body.livreurs)) {
+          throw error;
+        }
+        const deliveredByUserId = await requestDeliveredBy(data.id, body.livreurs);
+        if (deliveredByUserId === null) {
+          throw new DeliveredByCancelledError();
+        }
+        const { data: response } = await api.patch(`/orders/${data.id}/status`, {
+          ...data,
+          deliveredByUserId,
+        });
+        return response;
+      }
     },
     onMutate: async (newData) => {
       // Cancel any outgoing refetches (so they don't overwrite our optimistic update)
@@ -418,6 +450,7 @@ export const useUpdateOrderStatus = () => {
       if (context?.previousOrders) {
         queryClient.setQueriesData({ queryKey: ['orders-paginated'] }, context.previousOrders);
       }
+      if (err instanceof DeliveredByCancelledError) return;
       toast.error((err as any).response?.data?.error || 'Failed to update order status');
     },
     onSettled: () => {
@@ -854,10 +887,18 @@ export interface DashboardReturnCity {
   count: number;
 }
 
+export interface DashboardLivreurLeader {
+  userId: number;
+  name: string;
+  deliveredCount: number;
+  revenue: number;
+}
+
 export interface DashboardData {
   stats: DashboardStats;
   topSellers: DashboardLeader[];
   topConfirmationUsers: DashboardLeader[];
+  topLivreurs?: DashboardLivreurLeader[];
   statusBreakdown: DashboardStatusBreakdown[];
   returnsByMonth: DashboardReturnsPoint[];
   topReturnCities: DashboardReturnCity[];
@@ -892,6 +933,31 @@ export const useDeliveryServices = () => {
       const { data } = await api.get('/delivery');
       return data;
     },
+    ...REFERENCE_QUERY_OPTIONS,
+  });
+};
+
+export interface ServiceLivreur {
+  id: number;
+  name: string;
+  /** false = no longer assigned to the service but credited with past deliveries */
+  assigned: boolean;
+}
+
+export const useServiceLivreurs = (
+  deliveryServiceId: number | null | undefined,
+  options?: { includeHistorical?: boolean; enabled?: boolean }
+) => {
+  const includeHistorical = options?.includeHistorical ?? false;
+  return useQuery<ServiceLivreur[]>({
+    queryKey: ['delivery-livreurs', deliveryServiceId, includeHistorical],
+    queryFn: async () => {
+      const { data } = await api.get(`/delivery/${deliveryServiceId}/livreurs`, {
+        params: includeHistorical ? { includeHistorical: 'true' } : undefined,
+      });
+      return data;
+    },
+    enabled: Boolean(deliveryServiceId) && (options?.enabled ?? true),
     ...REFERENCE_QUERY_OPTIONS,
   });
 };

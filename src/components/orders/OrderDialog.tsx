@@ -19,7 +19,7 @@ import {
   SelectValue 
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { useProducts, useCreateOrder, useUpdateOrderStatus, useDeliveryServices, OrderStatusUpdate, useUpdateOrderDelivery } from "@/hooks/useApi";
+import { useProducts, useCreateOrder, useUpdateOrderStatus, useDeliveryServices, OrderStatusUpdate, useUpdateOrderDelivery, DeliveredByCancelledError } from "@/hooks/useApi";
 import { useAuth } from "@/contexts/AuthContext";
 import { Badge } from "@/components/ui/badge";
 import { MapPin, Trash2, AlertTriangle, MessageSquare, Car } from "lucide-react";
@@ -348,6 +348,7 @@ export const OrderDialog = ({ open, onOpenChange, order, onStatusUpdate }: Order
         onOpenChange(false);
         queryClient.invalidateQueries({ queryKey: ["orders"] });
       } catch (error: any) {
+        if (error instanceof DeliveredByCancelledError) return;
         console.error('Error updating order:', error);
         toast.error(error.response?.data?.error || "Failed to update order");
       }

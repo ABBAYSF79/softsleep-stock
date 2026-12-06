@@ -7,6 +7,7 @@ import {
   getUserDeliveryServiceIds,
   OrderAccessError,
 } from '../utils/order-access';
+import { getServiceLivreurs } from '../utils/order-delivered-by';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -42,6 +43,52 @@ router.get('/', authMiddleware, async (req, res) => {
   } catch (error) {
     console.error('Error fetching delivery services:', error);
     res.status(500).json({ error: 'Failed to fetch delivery services' });
+  }
+});
+
+// Livreurs of a delivery service (admin / suivi).
+// ?includeHistorical=true also returns anyone credited with a delivery in this service
+// (removed or deactivated livreurs) so finance can still filter their orders.
+router.get('/:id/livreurs', authMiddleware, async (req, res) => {
+  try {
+    const role = req.user!.role;
+    if (role !== UserRole.ADMIN && role !== UserRole.SUIVI) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    const serviceId = parseInt(req.params.id);
+    if (!Number.isInteger(serviceId) || serviceId <= 0) {
+      return res.status(400).json({ error: 'Invalid delivery service id' });
+    }
+
+    try {
+      await assertSuiviDeliveryServiceAccess(req.user!, serviceId);
+    } catch (error) {
+      if (error instanceof OrderAccessError) {
+        return res.status(403).json({ error: error.message });
+      }
+      throw error;
+    }
+
+    const current = await getServiceLivreurs(prisma, serviceId);
+    const result = current.map((l) => ({ ...l, assigned: true }));
+
+    if (req.query.includeHistorical === 'true') {
+      const historical = await prisma.user.findMany({
+        where: {
+          id: { notIn: current.map((l) => l.id) },
+          deliveredOrders: { some: { deliveryServiceId: serviceId } },
+        },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      });
+      result.push(...historical.map((l) => ({ ...l, assigned: false })));
+    }
+
+    res.json(result);
+  } catch (error) {
+    console.error('Error fetching delivery service livreurs:', error);
+    res.status(500).json({ error: 'Failed to fetch livreurs' });
   }
 });
 

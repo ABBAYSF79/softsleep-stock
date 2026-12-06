@@ -47,6 +47,7 @@ model User {
   activities     Activity[]
   orders         Order[]
   enteredOrders  Order[]        @relation("OrderEnteredBy")
+  deliveredOrders Order[]       @relation("OrderDeliveredBy")
   stockHistories StockHistory[]
   pillowStockHistories PillowStockHistory[]
   pillowOrders   PillowOrder[]
@@ -113,6 +114,8 @@ model Order {
   inProcessAt       DateTime?
   /// Last time the order was marked DELIVERED
   deliveredAt       DateTime?
+  /// Livreur credited with the delivery. Cleared when the order leaves DELIVERED or its delivery service changes.
+  deliveredByUserId Int?
   /// Date the customer postponed delivery to (set while status = REPORTED)
   reportedUntil     DateTime?
   reportReason      String?          @db.Text
@@ -129,6 +132,7 @@ model Order {
   deliveryService   DeliveryService? @relation(fields: [deliveryServiceId], references: [id])
   user              User             @relation(fields: [userId], references: [id])
   enteredBy         User?            @relation("OrderEnteredBy", fields: [enteredByUserId], references: [id])
+  deliveredBy       User?            @relation("OrderDeliveredBy", fields: [deliveredByUserId], references: [id], onDelete: SetNull)
   location          Location?        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   orderItems        OrderItem[]
   pillowItems       OrderPillowItem[]
@@ -144,6 +148,7 @@ model Order {
   @@index([locationId])
   @@index([inProcessAt])
   @@index([deliveredAt])
+  @@index([deliveredByUserId, deliveredAt])
   @@index([status, reportedUntil])
 }
 

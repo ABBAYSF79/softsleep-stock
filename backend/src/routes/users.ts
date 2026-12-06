@@ -67,6 +67,10 @@ async function validateDeliveryServiceIds(
     return `At least one delivery service is required for ${roleLabel} users`;
   }
 
+  if (deliveryServiceIds.length > 1) {
+    return `A ${roleLabel} can be assigned to only one delivery service`;
+  }
+
   const services = await prisma.deliveryService.findMany({
     where: { id: { in: deliveryServiceIds } },
     select: { id: true, active: true },

@@ -287,6 +287,33 @@ router.get('/stats', authMiddleware, async (req, res) => {
         count: g._count.id,
       }));
 
+    const livreurGroups = isAdmin
+      ? await prisma.order.groupBy({
+          by: ['deliveredByUserId'],
+          where: {
+            status: 'DELIVERED',
+            deliveredByUserId: { not: null },
+            deliveredAt: { gte: currentMonthStart, lte: currentMonthEnd },
+          },
+          _count: { id: true },
+          _sum: { totalAmount: true },
+          orderBy: { _count: { id: 'desc' } },
+        })
+      : [];
+    const livreurUsers = livreurGroups.length
+      ? await prisma.user.findMany({
+          where: { id: { in: livreurGroups.map((g) => g.deliveredByUserId!) } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const livreurNameMap = new Map(livreurUsers.map((u) => [u.id, u.name]));
+    const topLivreurs = livreurGroups.slice(0, 10).map((g) => ({
+      userId: g.deliveredByUserId!,
+      name: livreurNameMap.get(g.deliveredByUserId!) ?? 'Unknown',
+      deliveredCount: g._count.id,
+      revenue: Number(g._sum.totalAmount ?? 0),
+    }));
+
     res.json({
       stats: {
         products: productCount,
@@ -308,6 +335,7 @@ router.get('/stats', authMiddleware, async (req, res) => {
       },
       topSellers,
       topConfirmationUsers,
+      topLivreurs,
       statusBreakdown,
       returnsByMonth,
       topReturnCities,

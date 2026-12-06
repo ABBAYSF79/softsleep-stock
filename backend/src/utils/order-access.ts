@@ -27,7 +27,11 @@ export async function buildOrderAccessWhere(user: User): Promise<Record<string, 
     if (deliveryServiceIds.length === 0) {
       return { deliveryServiceId: { in: [] } };
     }
-    return { deliveryServiceId: { in: deliveryServiceIds } };
+    // DELIVERED orders are private to the livreur credited with the delivery.
+    return {
+      deliveryServiceId: { in: deliveryServiceIds },
+      OR: [{ status: { not: OrderStatus.DELIVERED } }, { deliveredByUserId: user.id }],
+    };
   }
 
   if (user.role === UserRole.SUIVI) {
@@ -43,7 +47,12 @@ export async function buildOrderAccessWhere(user: User): Promise<Record<string, 
 
 export function assertCanAccessOrder(
   user: User,
-  order: { deliveryServiceId: number | null; userId: number },
+  order: {
+    deliveryServiceId: number | null;
+    userId: number;
+    status?: OrderStatus;
+    deliveredByUserId?: number | null;
+  },
   deliveryServiceIds: number[]
 ): void {
   if (user.role === UserRole.ADMIN) {
@@ -60,6 +69,9 @@ export function assertCanAccessOrder(
   if (user.role === UserRole.LIVREUR) {
     if (!order.deliveryServiceId || !deliveryServiceIds.includes(order.deliveryServiceId)) {
       throw new OrderAccessError('You do not have access to this order');
+    }
+    if (order.status === OrderStatus.DELIVERED && order.deliveredByUserId !== user.id) {
+      throw new OrderAccessError('This order was delivered by another livreur');
     }
     return;
   }

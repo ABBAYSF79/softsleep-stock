@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import {
+  DeliveredByCancelledError,
   OrderStatusUpdate,
   useCreateOrder,
   useDeliveryServices,
@@ -485,6 +486,7 @@ export const OrderManagementDialog = ({
         onOpenChange(false);
         queryClient.invalidateQueries({ queryKey: ["orders"] });
       } catch (error: any) {
+        if (error instanceof DeliveredByCancelledError) return;
         toast.error(error.response?.data?.error || "Failed to update order");
       }
     } else {

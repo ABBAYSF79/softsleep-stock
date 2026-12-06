@@ -1077,6 +1077,12 @@ const OrderMobileCard = memo(function OrderMobileCard({
         </div>
       </div>
       <ReportedUntilChip order={order} showReason className="mt-1.5 text-right" />
+      {order.status === "DELIVERED" && order.deliveredBy?.name && (
+        <p className="mt-1 text-right text-[11px] text-emerald-700">
+          Livré par {order.deliveredBy.name}
+          {order.deliveredAt ? ` · ${format(new Date(order.deliveredAt), "dd/MM HH:mm")}` : ""}
+        </p>
+      )}
 
       <div className="mt-3 space-y-2 rounded-md bg-gray-50 px-2.5 py-2">
         <p className="text-xs text-muted-foreground">Product</p>
@@ -1367,6 +1373,11 @@ const OrderRow = memo(function OrderRow({
               {order.deliveredAt && (
                 <div title="Delivered at">
                   DL {format(new Date(order.deliveredAt), "dd/MM HH:mm")}
+                </div>
+              )}
+              {order.status === "DELIVERED" && order.deliveredBy?.name && (
+                <div title="Livré par" className="max-w-[140px] truncate font-medium text-emerald-700">
+                  par {order.deliveredBy.name}
                 </div>
               )}
             </div>

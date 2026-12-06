@@ -95,6 +95,7 @@ const Dashboard = () => {
     isAdmin,
     topSellers = [],
     topConfirmationUsers = [],
+    topLivreurs = [],
     returnsByMonth = [],
     topReturnCities = [],
     period,
@@ -278,6 +279,12 @@ const Dashboard = () => {
                 title="Top 5 confirmation users"
                 leaders={topConfirmationUsers}
                 showRevenue
+              />
+              <LeaderboardTable
+                title="Top livreurs (livrées ce mois)"
+                leaders={topLivreurs.map((livreur) => ({ ...livreur, commission: 0 }))}
+                showRevenue
+                showCommission={false}
               />
             </div>
           </div>

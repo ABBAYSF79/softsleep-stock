@@ -13,6 +13,7 @@ interface LeaderboardTableProps {
   title: string;
   leaders: DashboardLeader[];
   showRevenue?: boolean;
+  showCommission?: boolean;
   emptyMessage?: string;
 }
 
@@ -23,8 +24,10 @@ export function LeaderboardTable({
   title,
   leaders,
   showRevenue = true,
+  showCommission = true,
   emptyMessage = "No data for this month yet.",
 }: LeaderboardTableProps) {
+  const columnCount = 3 + (showRevenue ? 1 : 0) + (showCommission ? 1 : 0);
   return (
     <Card className="border-gray-200 shadow-sm">
       <CardHeader className="pb-3">
@@ -40,14 +43,16 @@ export function LeaderboardTable({
               {showRevenue && (
                 <TableHead className="text-right font-medium">Revenue</TableHead>
               )}
-              <TableHead className="text-right font-medium">Commission</TableHead>
+              {showCommission && (
+                <TableHead className="text-right font-medium">Commission</TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {leaders.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={showRevenue ? 5 : 4}
+                  colSpan={columnCount}
                   className="py-10 text-center text-muted-foreground"
                 >
                   {emptyMessage}
@@ -68,9 +73,11 @@ export function LeaderboardTable({
                       {formatMad(leader.revenue)}
                     </TableCell>
                   )}
-                  <TableCell className="text-right tabular-nums text-sm">
-                    {formatMad(leader.commission)}
-                  </TableCell>
+                  {showCommission && (
+                    <TableCell className="text-right tabular-nums text-sm">
+                      {formatMad(leader.commission)}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}

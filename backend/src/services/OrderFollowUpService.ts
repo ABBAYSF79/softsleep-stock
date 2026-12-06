@@ -44,7 +44,7 @@ export class OrderFollowUpService {
   async listForOrder(orderId: number, user: User) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, userId: true, deliveryServiceId: true },
+      select: { id: true, userId: true, deliveryServiceId: true, status: true, deliveredByUserId: true },
     });
     if (!order) {
       throw new OrderFollowUpError('Order not found', 'NOT_FOUND');
@@ -79,7 +79,7 @@ export class OrderFollowUpService {
     const content = normalizeFollowUpContent(rawContent);
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, userId: true, deliveryServiceId: true },
+      select: { id: true, userId: true, deliveryServiceId: true, status: true, deliveredByUserId: true },
     });
     if (!order) {
       throw new OrderFollowUpError('Order not found', 'NOT_FOUND');
@@ -121,7 +121,7 @@ export class OrderFollowUpService {
 
   private async assertOrderAccess(
     user: User,
-    order: { userId: number; deliveryServiceId: number | null }
+    order: Parameters<typeof assertCanAccessOrder>[1]
   ) {
     const deliveryServiceIds = await getUserDeliveryServiceIds(user.id);
     try {

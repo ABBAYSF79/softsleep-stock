@@ -34,6 +34,12 @@ import {
   type ReportPatch,
 } from '../utils/order-status';
 import { AmanaParcelTrackingService } from '../services/AmanaParcelTrackingService';
+import {
+  assertValidDeliveredByChoice,
+  deliveredByErrorToHttp,
+  parseDeliveredByUserId,
+  resolveDeliveredByOnDeliver,
+} from '../utils/order-delivered-by';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -256,39 +262,56 @@ router.get('/livreur-stats', authMiddleware, async (req, res) => {
       createdAt: { gte: monthStart, lte: monthEnd },
     };
 
+    // Deliveries are credited to the livreur and dated by deliveredAt.
+    const myDelivered = {
+      status: OrderStatus.DELIVERED,
+      deliveredByUserId: req.user!.id,
+    };
+    const myDeliveredMonth = {
+      ...myDelivered,
+      deliveredAt: { gte: monthStart, lte: monthEnd },
+    };
+
     const [
       totalMonth,
       pendingMonth,
       inProcessMonth,
-      deliveredMonth,
+      deliveredMonthAgg,
       returnedMonth,
       reportedMonth,
       todayTotal,
       todayDelivered,
       allPending,
       allReported,
+      unpaidAgg,
     ] = await Promise.all([
       prisma.order.count({ where: monthWhere }),
       prisma.order.count({ where: { ...monthWhere, status: OrderStatus.PENDING } }),
       prisma.order.count({ where: { ...monthWhere, status: OrderStatus.IN_PROCESS } }),
-      prisma.order.count({ where: { ...monthWhere, status: OrderStatus.DELIVERED } }),
+      prisma.order.aggregate({
+        where: myDeliveredMonth,
+        _count: { id: true },
+        _sum: { totalAmount: true },
+      }),
       prisma.order.count({ where: { ...monthWhere, status: OrderStatus.RETURNED } }),
       prisma.order.count({ where: { ...monthWhere, status: OrderStatus.REPORTED } }),
       prisma.order.count({
         where: { ...baseWhere, createdAt: { gte: today, lt: tomorrow } },
       }),
       prisma.order.count({
-        where: {
-          ...baseWhere,
-          status: OrderStatus.DELIVERED,
-          createdAt: { gte: today, lt: tomorrow },
-        },
+        where: { ...myDelivered, deliveredAt: { gte: today, lt: tomorrow } },
       }),
       prisma.order.count({ where: { ...baseWhere, status: OrderStatus.PENDING } }),
       prisma.order.count({ where: { ...baseWhere, status: OrderStatus.REPORTED } }),
+      prisma.order.aggregate({
+        where: { ...myDelivered, isPaid: false },
+        _count: { id: true },
+        _sum: { totalAmount: true },
+      }),
     ]);
 
-    const deliveryRate = totalMonth > 0 ? Math.round((deliveredMonth / totalMonth) * 100) : 0;
+    const deliveredMonth = deliveredMonthAgg._count.id;
+    const deliveryRate = totalMonth > 0 ? Math.min(100, Math.round((deliveredMonth / totalMonth) * 100)) : 0;
 
     res.json({
       month: monthKey,
@@ -296,12 +319,15 @@ router.get('/livreur-stats', authMiddleware, async (req, res) => {
       pendingMonth,
       inProcessMonth,
       deliveredMonth,
+      deliveredAmountMonth: Number(deliveredMonthAgg._sum.totalAmount ?? 0),
       returnedMonth,
       reportedMonth,
       todayTotal,
       todayDelivered,
       allPending,
       allReported,
+      unpaidCount: unpaidAgg._count.id,
+      unpaidAmount: Number(unpaidAgg._sum.totalAmount ?? 0),
       deliveryRate,
     });
   } catch (error) {
@@ -327,7 +353,9 @@ router.get('/', authMiddleware, async (req, res) => {
       dateFilter 
     } = req.query;
 
-    const where: any = await buildOrderAccessWhere(req.user!);
+    // Kept separate so query filters (deliveryServiceId, OR search, ...) can never widen access.
+    const accessWhere = await buildOrderAccessWhere(req.user!);
+    const where: any = {};
     const isAdmin = req.user?.role === UserRole.ADMIN;
     const isLivreur = req.user?.role === UserRole.LIVREUR;
     const isSuivi = req.user?.role === UserRole.SUIVI;
@@ -444,6 +472,11 @@ router.get('/', authMiddleware, async (req, res) => {
     if (paidParam === 'true') where.isPaid = true;
     if (paidParam === 'false') where.isPaid = false;
 
+    const deliveredByParam = firstQueryString(req.query.deliveredByUserId);
+    if (!isLivreur && deliveredByParam && deliveredByParam !== 'all') {
+      where.deliveredByUserId = deliveredByParam === 'none' ? null : parsePositiveInt(deliveredByParam) ?? -1;
+    }
+
     // Date filtering
     if (dateFilter === 'today') {
       const today = new Date();
@@ -488,11 +521,13 @@ router.get('/', authMiddleware, async (req, res) => {
           : DEFAULT_UNPAGINATED_LIMIT;
     const skip = hasPagination && limitNum != null ? (pageNum - 1) * limitNum : 0;
 
+    const scopedWhere = { AND: [accessWhere, where] };
+
     // Only compute counts for paginated responses to avoid extra DB load
-    const total = hasPagination ? await prisma.order.count({ where }) : 0;
+    const total = hasPagination ? await prisma.order.count({ where: scopedWhere }) : 0;
 
     const orders = await prisma.order.findMany({
-      where,
+      where: scopedWhere,
       skip,
       take: limitNum,
       include: {
@@ -503,6 +538,7 @@ router.get('/', authMiddleware, async (req, res) => {
             email: true
           }
         },
+        deliveredBy: { select: { id: true, name: true } },
         deliveryService: {
           select: {
             id: true,
@@ -1140,7 +1176,15 @@ router.post('/:id/duplicate', authMiddleware, async (req, res) => {
 router.patch('/:id/status', authMiddleware, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status: newStatus, note, livreurNote, trackingCode, reportedUntil, reportReason } = req.body;
+    const {
+      status: newStatus,
+      note,
+      livreurNote,
+      trackingCode,
+      reportedUntil,
+      reportReason,
+      deliveredByUserId: rawDeliveredByUserId,
+    } = req.body;
     
     console.log(`Updating order ${id} to status ${newStatus}`);
     console.log('Note:', note);
@@ -1281,14 +1325,37 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
     if (statusUnchanged && noteUnchanged && trackingUnchanged && !isReportChange) {
       return res.json(currentOrder);
     }
+
+    let deliveredByPatch: { deliveredByUserId?: number | null } = {};
+    if (!statusUnchanged) {
+      if (newStatus === OrderStatus.DELIVERED) {
+        try {
+          deliveredByPatch = {
+            deliveredByUserId: await resolveDeliveredByOnDeliver(
+              prisma,
+              req.user!,
+              currentOrder.deliveryServiceId,
+              parseDeliveredByUserId(rawDeliveredByUserId)
+            ),
+          };
+        } catch (error) {
+          const mapped = deliveredByErrorToHttp(error);
+          if (mapped) return res.status(mapped.status).json(mapped.body);
+          throw error;
+        }
+      } else if (oldStatus === OrderStatus.DELIVERED) {
+        deliveredByPatch = { deliveredByUserId: null };
+      }
+    }
     
     // Update order status and note
     const updatedOrder = await prisma.$transaction(async (tx) => {
       const statusTimestamps = orderStatusTimestampPatch(oldStatus, newStatus, currentOrder);
-      // Update order status and note
+      // Guard on the old status so two concurrent status changes cannot both apply.
       const order = await tx.order.update({
-        where: { id: parseInt(id) },
+        where: statusUnchanged ? { id: parseInt(id) } : { id: parseInt(id), status: oldStatus },
         data: { 
+          ...deliveredByPatch,
           ...(newStatus && { status: newStatus }),
           ...(livreurNoteInput !== undefined && isLivreur ? { livreurNote: livreurNoteInput } : {}),
           ...(note !== undefined && !isLivreur ? { note } : {}),
@@ -1311,7 +1378,8 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
             include: {
               pillow: true
             }
-          }
+          },
+          deliveredBy: { select: { id: true, name: true } },
         }
       });
 
@@ -1551,13 +1619,20 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
           oldStatus,
           newStatus,
           note,
-          trackingCode
+          trackingCode,
+          ...deliveredByPatch,
         })
       }
     });
     
     res.json(updatedOrder);
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(409).json({
+        error: 'This order was just updated by someone else. Refresh and try again.',
+        code: 'ORDER_STATUS_CONFLICT',
+      });
+    }
     console.error('Error updating order:', error);
     const cutover = cutoverErrorToHttp(error);
     if (cutover) return res.status(cutover.status).json(cutover.body);
@@ -1598,6 +1673,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
             email: true
           }
         },
+        deliveredBy: { select: { id: true, name: true } },
         deliveryService: {
           select: {
             id: true,
@@ -1685,14 +1761,8 @@ router.get('/:id', authMiddleware, async (req, res) => {
 // Update order payment status
 router.patch('/:id/payment', authMiddleware, async (req, res) => {
   try {
-    try {
-      denyLivreurMutation(req.user!);
-      denySuiviRestrictedMutation(req.user!);
-    } catch (error) {
-      if (error instanceof OrderAccessError) {
-        return res.status(403).json({ error: error.message });
-      }
-      throw error;
+    if (req.user!.role !== UserRole.ADMIN) {
+      return res.status(403).json({ error: 'Only admins can change payment status' });
     }
 
     const { id } = req.params;
@@ -1742,8 +1812,31 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     if (!deliveryServiceId && !city) {
       return res.status(400).json({ error: 'No fields to update' });
     }
+
+    const existing = await prisma.order.findUnique({
+      where: { id: parseInt(id) },
+      select: { id: true, userId: true, deliveryServiceId: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    try {
+      assertCanAccessOrder(req.user!, existing, []);
+    } catch (error) {
+      if (error instanceof OrderAccessError) {
+        return res.status(403).json({ error: error.message });
+      }
+      throw error;
+    }
+
     const updateData: Prisma.OrderUpdateInput = {};
-    if (deliveryServiceId) updateData.deliveryService = { connect: { id: parseInt(deliveryServiceId) } };
+    if (deliveryServiceId) {
+      const nextServiceId = parseInt(deliveryServiceId);
+      updateData.deliveryService = { connect: { id: nextServiceId } };
+      if (nextServiceId !== existing.deliveryServiceId) {
+        updateData.deliveredBy = { disconnect: true };
+      }
+    }
     if (city) updateData.city = city;
     const order = await prisma.order.update({
       where: { id: parseInt(id) },
@@ -1861,6 +1954,39 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
           return res.status(400).json({ error: 'Confirmation user not found' });
         }
         resolvedConfirmationUserId = parsedCuId;
+      }
+    }
+
+    const nextDeliveryServiceId = deliveryServiceId ? parseInt(deliveryServiceId) : null;
+    const nextStatus: OrderStatus = status || currentOrder.status;
+    const requestedDeliveredBy = parseDeliveredByUserId(req.body.deliveredByUserId);
+    let nextDeliveredByUserId: number | null = null;
+    if (nextStatus === OrderStatus.DELIVERED) {
+      const serviceChanged = nextDeliveryServiceId !== currentOrder.deliveryServiceId;
+      const keepsCurrent =
+        currentOrder.status === OrderStatus.DELIVERED &&
+        !serviceChanged &&
+        (requestedDeliveredBy === undefined || requestedDeliveredBy === currentOrder.deliveredByUserId);
+      try {
+        if (keepsCurrent) {
+          nextDeliveredByUserId = currentOrder.deliveredByUserId;
+        } else if (requestedDeliveredBy === null) {
+          nextDeliveredByUserId = null;
+        } else if (requestedDeliveredBy !== undefined) {
+          await assertValidDeliveredByChoice(prisma, nextDeliveryServiceId, requestedDeliveredBy);
+          nextDeliveredByUserId = requestedDeliveredBy;
+        } else {
+          nextDeliveredByUserId = await resolveDeliveredByOnDeliver(
+            prisma,
+            user,
+            nextDeliveryServiceId,
+            undefined
+          );
+        }
+      } catch (error) {
+        const mapped = deliveredByErrorToHttp(error);
+        if (mapped) return res.status(mapped.status).json(mapped.body);
+        throw error;
       }
     }
 
@@ -2017,7 +2143,8 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
           phone,
           address,
           city,
-          deliveryServiceId: deliveryServiceId ? parseInt(deliveryServiceId) : null,
+          deliveryServiceId: nextDeliveryServiceId,
+          deliveredByUserId: nextDeliveredByUserId,
           confirmationUserId: resolvedConfirmationUserId,
           totalAmount: finalTotal,
           commission: calculatedCommission,
@@ -2063,6 +2190,7 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
             }
           },
           location: { select: orderLocationSelect },
+          deliveredBy: { select: { id: true, name: true } },
         }
       });
 
@@ -2146,7 +2274,15 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
         description: `Full update performed on Order #${orderId}`,
         details: JSON.stringify({
           orderId,
-          changes: 'Full update (customer, items, status, etc.)'
+          changes: 'Full update (customer, items, status, etc.)',
+          ...(nextDeliveredByUserId !== currentOrder.deliveredByUserId
+            ? {
+                deliveredByUserId: {
+                  from: currentOrder.deliveredByUserId,
+                  to: nextDeliveredByUserId,
+                },
+              }
+            : {}),
         })
       }
     });

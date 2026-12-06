@@ -1,4 +1,4 @@
-import { CalendarClock, ChevronLeft, ChevronRight, CheckCircle2, Clock, Package, RotateCcw, TrendingUp } from "lucide-react";
+import { Banknote, CalendarClock, ChevronLeft, ChevronRight, CheckCircle2, Clock, Package, RotateCcw, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LivreurStats } from "@/hooks/useApi";
 
@@ -68,7 +68,7 @@ export const LivreurStatsOverview = ({
     {
       key: "deliveredMonth",
       label: "Livrées",
-      sub: "ce mois",
+      sub: "par vous · ce mois",
       value: stats?.deliveredMonth ?? 0,
       icon: CheckCircle2,
       color: "text-green-700 bg-green-50 border-green-200",
@@ -174,6 +174,35 @@ export const LivreurStatsOverview = ({
           <p className="text-[10px] text-muted-foreground">livrées / total</p>
         </div>
       </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Wallet className="h-3.5 w-3.5" />
+            Montant livré
+          </div>
+          <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">
+            {isLoading ? "—" : formatMad(stats?.deliveredAmountMonth ?? 0)}
+          </p>
+          <p className="text-[10px] text-muted-foreground">ce mois</p>
+        </div>
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 shadow-sm">
+          <div className="flex items-center gap-1.5 text-xs text-rose-700">
+            <Banknote className="h-3.5 w-3.5" />
+            Non payé
+          </div>
+          <p className="mt-1 text-lg font-bold tabular-nums text-rose-800">
+            {isLoading ? "—" : formatMad(stats?.unpaidAmount ?? 0)}
+          </p>
+          <p className="text-[10px] text-rose-700/70">
+            {stats?.unpaidCount ?? 0} commande{(stats?.unpaidCount ?? 0) !== 1 ? "s" : ""} · toutes périodes
+          </p>
+        </div>
+      </div>
     </div>
   );
 };
+
+function formatMad(value: number) {
+  return `${value.toLocaleString("fr-MA", { maximumFractionDigits: 2 })} MAD`;
+}

@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useFullUpdateOrder, useProducts, useDeliveryServices } from "@/hooks/useApi";
+import { useFullUpdateOrder, useProducts, useDeliveryServices, useServiceLivreurs } from "@/hooks/useApi";
 import { useAuth } from "@/contexts/AuthContext";
 import { Search, Save, Lock, Plus, Trash2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
@@ -54,6 +54,7 @@ const AdvancedEdit = () => {
     address: "",
     city: "",
     deliveryServiceId: "",
+    deliveredByUserId: "",
     status: "",
     trackingCode: "",
     note: "",
@@ -68,6 +69,19 @@ const AdvancedEdit = () => {
   const fullUpdateMutation = useFullUpdateOrder();
   const { data: products } = useProducts();
   const { data: deliveryServices } = useDeliveryServices();
+  const { data: serviceLivreurs } = useServiceLivreurs(
+    formData.deliveryServiceId ? Number(formData.deliveryServiceId) : null,
+    { enabled: isAuthenticated }
+  );
+  // Keep a deactivated / reassigned livreur selectable when they are already credited.
+  const deliveredByOptions = [
+    ...(serviceLivreurs ?? []),
+    ...(order?.deliveredBy &&
+    String(order.deliveredBy.id) === formData.deliveredByUserId &&
+    !(serviceLivreurs ?? []).some((l) => l.id === order.deliveredBy.id)
+      ? [{ id: order.deliveredBy.id as number, name: order.deliveredBy.name as string, assigned: false }]
+      : []),
+  ];
   const calculateTotal = (items: any[], pillowItems: any[]) => {
     const itemsTotal = (Array.isArray(items) ? items : []).reduce(
       (sum: number, item: any) => sum + Number(item.price || 0) * Number(item.quantity || 0),
@@ -152,6 +166,7 @@ const AdvancedEdit = () => {
         address: data.address || "",
         city: data.city || "",
         deliveryServiceId: data.deliveryServiceId?.toString() || "",
+        deliveredByUserId: data.deliveredByUserId?.toString() || "",
         status: data.status,
         trackingCode: data.trackingCode || "",
         note: data.note || "",
@@ -208,6 +223,16 @@ const AdvancedEdit = () => {
       return;
     }
 
+    if (
+      formData.status === "DELIVERED" &&
+      !formData.deliveredByUserId &&
+      (serviceLivreurs?.length ?? 0) > 1 &&
+      (order.status !== "DELIVERED" || formData.deliveryServiceId !== (order.deliveryServiceId?.toString() || ""))
+    ) {
+      toast.error("Choisissez le livreur qui a livré cette commande");
+      return;
+    }
+
     const computedTotal = calculateTotal(formData.items || [], formData.pillowItems || []);
     const parsedTotal = formData.totalAmount === "" ? NaN : Number(formData.totalAmount);
 
@@ -228,6 +253,12 @@ const AdvancedEdit = () => {
           price: i.price,
         })),
         deliveryServiceId: formData.deliveryServiceId ? parseInt(formData.deliveryServiceId) : null,
+        deliveredByUserId:
+          formData.deliveredByUserId === "none"
+            ? null
+            : formData.deliveredByUserId
+              ? parseInt(formData.deliveredByUserId)
+              : undefined,
         confirmationUserId: formData.confirmationUserId === "none" ? null : parseInt(formData.confirmationUserId),
         ...(Number.isFinite(parsedTotal) ? { totalAmount: parsedTotal } : { totalAmount: Number(computedTotal) })
       }
@@ -533,7 +564,14 @@ const AdvancedEdit = () => {
                   <Label>Delivery Service</Label>
                   <SearchableSelect
                     value={formData.deliveryServiceId}
-                    onValueChange={(val) => setFormData({...formData, deliveryServiceId: val, city: ""})}
+                    onValueChange={(val) =>
+                      setFormData({
+                        ...formData,
+                        deliveryServiceId: val,
+                        city: "",
+                        ...(val !== formData.deliveryServiceId ? { deliveredByUserId: "" } : {}),
+                      })
+                    }
                     options={deliveryServices?.map((service) => ({
                       label: service.name,
                       value: service.id.toString(),
@@ -542,6 +580,42 @@ const AdvancedEdit = () => {
                     searchPlaceholder="Search service..."
                   />
                 </div>
+
+                {formData.status === "DELIVERED" && (
+                  <div className="space-y-2">
+                    <Label>Livré par</Label>
+                    <Select
+                      value={formData.deliveredByUserId || ""}
+                      onValueChange={(val) => setFormData({ ...formData, deliveredByUserId: val })}
+                      disabled={!formData.deliveryServiceId}
+                    >
+                      <SelectTrigger>
+                        <SelectValue
+                          placeholder={
+                            (serviceLivreurs?.length ?? 0) > 1
+                              ? "Choisir le livreur"
+                              : (serviceLivreurs?.length ?? 0) === 1
+                                ? `Automatique (${serviceLivreurs![0].name})`
+                                : "Aucun livreur dans ce service"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">— Aucun livreur —</SelectItem>
+                        {deliveredByOptions.map((livreur) => (
+                          <SelectItem key={livreur.id} value={String(livreur.id)}>
+                            {livreur.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {order?.status === "DELIVERED" && order?.deliveredAt && (
+                      <p className="text-xs text-muted-foreground">
+                        Livrée le {new Date(order.deliveredAt).toLocaleString("fr-MA")}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <Label>City</Label>

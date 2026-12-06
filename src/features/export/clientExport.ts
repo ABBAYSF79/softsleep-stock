@@ -27,6 +27,8 @@ export type ExportColumnId =
   | "variant"
   | "quantity"
   | "deliveryService"
+  | "deliveredBy"
+  | "deliveredAt"
   | "trackingCode"
   | "salesman"
   | "confirmation"
@@ -55,6 +57,8 @@ export const EXPORT_COLUMNS: ColumnDef[] = [
   { id: "variant", label: "Variante", width: 22 },
   { id: "quantity", label: "Quantité", width: 12 },
   { id: "deliveryService", label: "Livraison", width: 18 },
+  { id: "deliveredBy", label: "Livré par", width: 18 },
+  { id: "deliveredAt", label: "Date livraison", width: 18 },
   { id: "trackingCode", label: "Tracking", width: 18, text: true },
   { id: "salesman", label: "Commercial", width: 18 },
   { id: "confirmation", label: "Confirmation", width: 18 },
@@ -105,6 +109,8 @@ export type ExportSourceOrder = {
   salesman?: { name?: string | null } | null;
   user?: { name?: string | null } | null;
   deliveryService?: { name?: string | null } | null;
+  deliveredBy?: { name?: string | null } | null;
+  deliveredAt?: string | null;
   confirmationUser?: { name?: string | null } | null;
   items?: ExportSourceItem[];
   orderItems?: ExportSourceItem[];
@@ -212,6 +218,10 @@ function cellValue(
       return items.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
     case "deliveryService":
       return order.deliveryService?.name ?? "";
+    case "deliveredBy":
+      return order.deliveredBy?.name ?? "";
+    case "deliveredAt":
+      return order.deliveredAt ? format(new Date(order.deliveredAt), "yyyy-MM-dd HH:mm") : "";
     case "trackingCode":
       return order.trackingCode ?? "";
     case "salesman":

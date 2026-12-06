@@ -11,7 +11,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -80,15 +79,6 @@ export const UserDialog = ({ open, onOpenChange, user }: UserDialogProps) => {
     }
   }, [user, open]);
 
-  const toggleDeliveryService = (serviceId: number, checked: boolean) => {
-    setDeliveryServiceIds((prev) => {
-      if (checked) {
-        return [...new Set([...prev, serviceId])];
-      }
-      return prev.filter((id) => id !== serviceId);
-    });
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -102,8 +92,8 @@ export const UserDialog = ({ open, onOpenChange, user }: UserDialogProps) => {
       return;
     }
 
-    if (formData.role === "LIVREUR" && deliveryServiceIds.length === 0) {
-      toast.error("Select at least one delivery service for livreur users");
+    if (formData.role === "LIVREUR" && deliveryServiceIds.length !== 1) {
+      toast.error("Select one delivery service for livreur users");
       return;
     }
 
@@ -253,27 +243,28 @@ export const UserDialog = ({ open, onOpenChange, user }: UserDialogProps) => {
 
             {formData.role === "LIVREUR" && (
               <div className="space-y-2">
-                <Label>Delivery services</Label>
-                <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                  {deliveryServices?.length ? (
-                    deliveryServices.map((service: any) => (
-                      <label
-                        key={service.id}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <Checkbox
-                          checked={deliveryServiceIds.includes(service.id)}
-                          onCheckedChange={(checked) =>
-                            toggleDeliveryService(service.id, Boolean(checked))
-                          }
-                        />
-                        <span>{service.name}</span>
-                      </label>
-                    ))
-                  ) : (
-                    <p className="text-sm text-muted-foreground">No delivery services available</p>
-                  )}
-                </div>
+                <Label>Delivery service</Label>
+                <Select
+                  value={deliveryServiceIds.length === 1 ? String(deliveryServiceIds[0]) : ""}
+                  onValueChange={(value) => setDeliveryServiceIds([Number(value)])}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select delivery service" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {deliveryServices?.map((service: any) => (
+                      <SelectItem key={service.id} value={String(service.id)}>
+                        {service.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {deliveryServiceIds.length > 1 && (
+                  <p className="text-sm text-amber-700">
+                    This livreur is currently assigned to {deliveryServiceIds.length} services. A livreur
+                    can only have one service now — pick one to save.
+                  </p>
+                )}
               </div>
             )}
 

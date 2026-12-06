@@ -20,6 +20,7 @@
     "test:amana-initialize": "ts-node scripts/test-amana-parcel-initialize.ts",
     "seed:objectives": "ts-node scripts/seed-confirmation-objectives.ts",
     "test:livreur": "ts-node scripts/test-livreur-access.ts",
+    "test:delivered-by": "ts-node scripts/test-delivered-by.ts",
     "test:suivi": "ts-node scripts/test-suivi-access.ts"
   },
   "prisma": {

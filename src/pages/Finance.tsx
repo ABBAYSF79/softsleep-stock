@@ -25,7 +25,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { OrderDialog } from "@/components/orders/OrderDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useOrders, useUpdateOrderPaymentStatus } from "@/hooks/useApi";
+import {
+  useDeliveryServices,
+  useOrders,
+  useServiceLivreurs,
+  useUpdateOrderPaymentStatus,
+} from "@/hooks/useApi";
 import { useAuth } from "@/contexts/AuthContext";
 import { format, subDays, startOfMonth, endOfMonth, subMonths, startOfDay, endOfDay } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -62,6 +67,7 @@ export default function Finance() {
   const [searchTerm, setSearchTerm] = useState("");
   const [paymentFilter, setPaymentFilter] = useState<"ALL" | "PAID" | "UNPAID">("ALL");
   const [deliveryServiceFilter, setDeliveryServiceFilter] = useState<string>("ALL");
+  const [livreurFilter, setLivreurFilter] = useState<string>("ALL");
   const [dateRange, setDateRange] = useState<any>(() => {
     const today = new Date();
     return {
@@ -74,20 +80,29 @@ export default function Finance() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [barcodeValue, setBarcodeValue] = useState<string | null>(null);
 
+  const { data: deliveryServices = [] } = useDeliveryServices();
+  const selectedServiceId = deliveryServiceFilter !== "ALL" ? Number(deliveryServiceFilter) : null;
+  const { data: serviceLivreurs = [] } = useServiceLivreurs(selectedServiceId, {
+    includeHistorical: true,
+  });
+  const showLivreurFilter = selectedServiceId !== null && serviceLivreurs.length >= 2;
+  const activeLivreurFilter = showLivreurFilter ? livreurFilter : "ALL";
+
   const orderFilters = useMemo(() => ({
     limit: 300,
     status: "DELIVERED",
     ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
     ...(deliveryServiceFilter !== "ALL"
-      ? { deliveryServiceName: deliveryServiceFilter }
+      ? { deliveryServiceId: deliveryServiceFilter }
       : {}),
+    ...(activeLivreurFilter !== "ALL" ? { deliveredByUserId: activeLivreurFilter } : {}),
     ...(dateRange?.from && dateRange?.to
       ? {
           startDate: startOfDay(dateRange.from),
           endDate: endOfDay(dateRange.to),
         }
       : {}),
-  }), [dateRange, deliveryServiceFilter, searchTerm]);
+  }), [dateRange, deliveryServiceFilter, activeLivreurFilter, searchTerm]);
 
   const { data: orders = [], isLoading } = useOrders(orderFilters);
   const updatePaymentStatus = useUpdateOrderPaymentStatus();
@@ -140,9 +155,6 @@ export default function Finance() {
     return matchesPayment;
   });
 
-  // Get unique delivery services
-  const uniqueDeliveryServices = Array.from(new Set(orders.map(order => order.deliveryService?.name).filter(Boolean)));
-
   // Calculate finance metrics
   const totalRevenue = filteredOrders?.reduce((sum, order) => sum + Number(order.totalAmount), 0) || 0;
   const totalCommission = filteredOrders?.reduce((sum, order) => sum + Number(order.commission), 0) || 0;
@@ -174,6 +186,8 @@ export default function Finance() {
       'Status',
       'Payment Status',
       'Delivery Service',
+      'Delivered By',
+      'Delivered At',
       'Total Amount',
       'Commission'
     ];
@@ -185,6 +199,8 @@ export default function Finance() {
       order.status,
       order.isPaid ? 'Paid' : 'Unpaid',
       order.deliveryService?.name || 'N/A',
+      order.deliveredBy?.name || '',
+      order.deliveredAt ? format(new Date(order.deliveredAt), 'yyyy-MM-dd HH:mm') : '',
       `MAD ${parseFloat(order.totalAmount.toString()).toFixed(2)}`,
       `MAD ${parseFloat(order.commission.toString()).toFixed(2)}`
     ]);
@@ -298,18 +314,38 @@ export default function Finance() {
           </Select>
           <Select 
             value={deliveryServiceFilter} 
-            onValueChange={(value: string) => setDeliveryServiceFilter(value)}
+            onValueChange={(value: string) => {
+              setDeliveryServiceFilter(value);
+              setLivreurFilter("ALL");
+            }}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="Delivery Service" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Delivery Services</SelectItem>
-              {uniqueDeliveryServices.map(service => (
-                <SelectItem key={service} value={service}>{service}</SelectItem>
+              {deliveryServices.map((service: any) => (
+                <SelectItem key={service.id} value={String(service.id)}>{service.name}</SelectItem>
               ))}
             </SelectContent>
           </Select>
+          {showLivreurFilter && (
+            <Select value={livreurFilter} onValueChange={setLivreurFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Livreur" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Tous les livreurs</SelectItem>
+                {serviceLivreurs.map((livreur) => (
+                  <SelectItem key={livreur.id} value={String(livreur.id)}>
+                    {livreur.name}
+                    {!livreur.assigned ? " (ancien)" : ""}
+                  </SelectItem>
+                ))}
+                <SelectItem value="none">Sans livreur</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
           {dateFilter === "custom" && (
             <div className="min-w-[280px]">
               <DateRangePicker value={dateRange} onChange={setDateRange} />
@@ -329,6 +365,7 @@ export default function Finance() {
                   <TableHead>Status</TableHead>
                   <TableHead>Payment Status</TableHead>
                   <TableHead>Delivery Service</TableHead>
+                  <TableHead>Livré par</TableHead>
                   <TableHead>Tracking Code</TableHead>
                   <TableHead>Total Amount</TableHead>
                   <TableHead>Commission</TableHead>
@@ -372,6 +409,20 @@ export default function Finance() {
                         <Truck className="h-4 w-4 text-gray-500" />
                         <span>{order.deliveryService?.name || 'N/A'}</span>
                       </div>
+                    </TableCell>
+                    <TableCell>
+                      {order.deliveredBy ? (
+                        <div className="leading-tight">
+                          <div className="font-medium">{order.deliveredBy.name}</div>
+                          {order.deliveredAt && (
+                            <div className="text-xs text-muted-foreground">
+                              {format(new Date(order.deliveredAt), 'MMM d, yyyy HH:mm')}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">—</span>
+                      )}
                     </TableCell>
                     <TableCell>
                       {order.trackingCode ? (
