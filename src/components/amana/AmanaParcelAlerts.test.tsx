@@ -59,13 +59,11 @@ async function openDrawer() {
 }
 
 describe("AmanaParcelAlerts notification center", () => {
-  it("shows a compact summary bar with total and severity counts, without alert rows", () => {
+  it("shows an icon button with the total badge and severity counts, without alert rows", () => {
     renderCenter();
     expect(bar()).toHaveAccessibleName(/4 alertes/);
-    expect(bar()).toHaveTextContent("Critiques2");
-    expect(bar()).toHaveTextContent("Attention1");
-    expect(bar()).toHaveTextContent("Info1");
-    expect(bar()).toHaveTextContent("Voir les alertes");
+    expect(bar()).toHaveAccessibleName(/Critiques 2, Attention 1, Info 1/);
+    expect(bar()).toHaveTextContent("4");
     expect(screen.getByTestId("critical-indicator")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByText("CRIT80MA")).not.toBeInTheDocument();

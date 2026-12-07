@@ -1179,12 +1179,21 @@ export type AmanaManagementOrderRow = {
   createdAt: string;
   inProcessAt?: string | null;
   orderStatus: string;
+  /** Cash Amana collects from the customer (MAD) */
+  totalAmount?: string | null;
   deliveryService?: { id: number; name: string } | null;
   amanaTracking: {
     id: number;
     status: AmanaParcelStatusMeta;
     initialStatusAt: string;
     lastStatusAt: string;
+    /** Most recent non-empty note from the Amana status history */
+    lastNote?: {
+      note: string;
+      changedAt: string;
+      status: AmanaParcelStatusMeta;
+      changedByName: string | null;
+    } | null;
   } | null;
 };
 
@@ -1319,6 +1328,74 @@ export const useAmanaParcelAlerts = (options?: { enabled?: boolean }) => {
     },
     enabled: options?.enabled ?? true,
     ...HEAVY_QUERY_OPTIONS,
+  });
+};
+
+export type AmanaDeparturesSummary = {
+  today: number;
+  yesterday: number;
+  thisWeek: number;
+  total: number;
+  /** YYYY-MM-DD (Morocco) */
+  todayDate: string;
+  weekStart: string;
+  days: { date: string; count: number }[];
+};
+
+export type AmanaDepartureRow = {
+  id: number;
+  customerName: string;
+  phone?: string | null;
+  city?: string | null;
+  trackingCode?: string | null;
+  orderStatus: string;
+  departedAt: string;
+  amanaStatus: AmanaParcelStatusMeta | null;
+};
+
+/** Orders that entered IN_PROCESS per day (any current status). */
+export const useAmanaDepartures = (days = 14) => {
+  return useQuery({
+    queryKey: ['amana-management', 'departures', days],
+    queryFn: async () => {
+      const { data } = await api.get('/amana-management/departures', { params: { days } });
+      return data as AmanaDeparturesSummary;
+    },
+    ...HEAVY_QUERY_OPTIONS,
+  });
+};
+
+export type AmanaDailyReport = {
+  date: string;
+  isToday: boolean;
+  generatedAt: string;
+  departed: number;
+  amanaStatusChanges: (AmanaParcelStatusMeta & { count: number })[];
+  ordersDelivered: { count: number; amount: string };
+  snapshot: { totalActive: number; atPostOffice: number };
+};
+
+export const useAmanaDailyReport = (date: string | null) => {
+  return useQuery({
+    queryKey: ['amana-management', 'daily-report', date],
+    queryFn: async () => {
+      const { data } = await api.get('/amana-management/daily-report', {
+        params: date ? { date } : undefined,
+      });
+      return data as AmanaDailyReport;
+    },
+    enabled: Boolean(date),
+  });
+};
+
+export const useAmanaDeparturesForDay = (date: string | null) => {
+  return useQuery({
+    queryKey: ['amana-management', 'departures', 'day', date],
+    queryFn: async () => {
+      const { data } = await api.get(`/amana-management/departures/${date}`);
+      return data as { date: string; total: number; data: AmanaDepartureRow[] };
+    },
+    enabled: Boolean(date),
   });
 };
 

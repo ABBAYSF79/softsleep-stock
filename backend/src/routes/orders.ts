@@ -2304,15 +2304,19 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
 });
 
 /**
- * Sales quick edit — limited fields only:
+ * Quick edit (SALES / ADMIN / SUIVI) — limited fields only:
  * customerName, phone, address, city, note, items, pillowItems (supplement).
  * Status, tracking, delivery service, and location stay unchanged.
  */
 router.put('/:id/quick', authMiddleware, async (req, res) => {
   try {
     const user = req.user!;
-    if (user.role !== UserRole.SALES && user.role !== UserRole.ADMIN) {
-      return res.status(403).json({ error: 'Only sales can perform quick edits' });
+    if (
+      user.role !== UserRole.SALES &&
+      user.role !== UserRole.ADMIN &&
+      user.role !== UserRole.SUIVI
+    ) {
+      return res.status(403).json({ error: 'Only sales, suivi and admin can perform quick edits' });
     }
 
     const { id } = req.params;

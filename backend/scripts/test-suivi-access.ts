@@ -72,6 +72,7 @@ async function main() {
   let adminId = 0;
   let variantId = 0;
   let createdOrderId = 0;
+  let variantStockBefore: number | null = null;
 
   try {
     const adminUser = await prisma.user.findFirst({
@@ -85,13 +86,14 @@ async function main() {
 
     const variant = await prisma.productVariant.findFirst({
       where: { stock: { gte: 5 } },
-      select: { id: true, price: true },
+      select: { id: true, price: true, stock: true },
     });
 
     if (!variant) {
       throw new Error('No product variant with enough stock found');
     }
     variantId = variant.id;
+    variantStockBefore = variant.stock;
 
     const serviceA = await prisma.deliveryService.create({
       data: {
@@ -229,6 +231,39 @@ async function main() {
       `status=${paymentDenied.status}`
     );
 
+    if (createdOrderId) {
+      const quickAllowed = await apiRequest(`/orders/${createdOrderId}/quick`, token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          customerName: `Suivi Quick Edit ${suffix}`,
+          phone: '0612345679',
+          address: 'Quick address',
+          city: 'Casablanca',
+          note: 'quick edit by suivi',
+          items: [{ variantId, quantity: 1 }],
+        }),
+      });
+      record(
+        'PUT /orders/:id/quick allowed for suivi on assigned service',
+        quickAllowed.status === 200 &&
+          quickAllowed.body?.customerName === `Suivi Quick Edit ${suffix}`,
+        `status=${quickAllowed.status}`
+      );
+    }
+
+    const quickDenied = await apiRequest(`/orders/${orderBId}/quick`, token, {
+      method: 'PUT',
+      body: JSON.stringify({
+        customerName: 'Should not change',
+        items: [{ variantId, quantity: 1 }],
+      }),
+    });
+    record(
+      'PUT /orders/:id/quick denied for suivi on unassigned service',
+      quickDenied.status === 403,
+      `status=${quickDenied.status}`
+    );
+
     const deliveryList = await apiRequest('/delivery', token);
     const deliveryIds = Array.isArray(deliveryList.body)
       ? deliveryList.body.map((service: { id: number }) => service.id)
@@ -287,9 +322,20 @@ async function main() {
     }
     if (orderAId) await prisma.order.delete({ where: { id: orderAId } }).catch(() => undefined);
     if (orderBId) await prisma.order.delete({ where: { id: orderBId } }).catch(() => undefined);
+    if (variantId && variantStockBefore !== null) {
+      // IN_PROCESS on orderA deducts stock; deleting the order does not give it back.
+      await prisma.productVariant.update({
+        where: { id: variantId },
+        data: { stock: variantStockBefore },
+      });
+    }
     if (suiviId) {
+      await prisma.stockHistory.deleteMany({ where: { userId: suiviId } });
+      await prisma.activity.deleteMany({ where: { userId: suiviId } });
       await prisma.userDeliveryService.deleteMany({ where: { userId: suiviId } });
-      await prisma.user.delete({ where: { id: suiviId } }).catch(() => undefined);
+      await prisma.user
+        .delete({ where: { id: suiviId } })
+        .catch((e) => console.warn(`Could not delete test suivi user ${suiviId}:`, e.message));
     }
     if (serviceAId) {
       await prisma.deliveryService.delete({ where: { id: serviceAId } }).catch(() => undefined);

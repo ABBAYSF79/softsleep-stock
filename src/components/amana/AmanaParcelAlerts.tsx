@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bell, ChevronRight, Clock, Eye, Loader2, MapPin } from "lucide-react";
+import { Bell, Clock, Eye, Loader2, MapPin } from "lucide-react";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -150,6 +150,13 @@ export function AmanaParcelAlerts({
   const visible = filtered.slice(0, visibleCount);
   const total = alerts?.counts.total ?? 0;
   const criticalCount = alerts?.counts.CRITICAL ?? 0;
+  const triggerSummary = isLoading
+    ? "chargement…"
+    : `${total} alerte${total === 1 ? "" : "s"} (` +
+      AMANA_ALERT_SEVERITIES.map(
+        (s) => `${AMANA_ALERT_SEVERITY_META[s].pluralLabel} ${alerts?.counts[s] ?? 0}`
+      ).join(", ") +
+      ")";
 
   const selectSeverity = (next: AmanaParcelAlertSeverity | null) => {
     setSeverity(next);
@@ -167,63 +174,30 @@ export function AmanaParcelAlerts({
 
   return (
     <>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="icon"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        aria-label={`Centre de notifications : ${total} alerte${total === 1 ? "" : "s"} — Voir les alertes`}
-        className="flex h-12 w-full items-center gap-3 rounded-md border border-slate-200 bg-white px-3 text-left shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        aria-label={`Centre de notifications : ${triggerSummary}`}
+        title={`Centre de notifications · ${triggerSummary}`}
+        className="relative h-8 w-8 shrink-0"
       >
-        <span className="relative shrink-0">
-          <Bell className="h-4 w-4 text-slate-600" />
-          {criticalCount > 0 && (
-            <span
-              aria-hidden
-              data-testid="critical-indicator"
-              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white"
-            />
-          )}
-        </span>
-        <span className="hidden truncate text-sm font-semibold text-slate-900 sm:inline">
-          Centre de notifications
-        </span>
-        <span
-          className={cn(
-            "shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
-            total > 0 ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
-          )}
-        >
-          {isLoading ? "…" : total}
-        </span>
-
-        <span aria-hidden className="hidden h-5 w-px shrink-0 bg-slate-200 sm:block" />
-
-        <span className="flex min-w-0 items-center gap-3 text-xs">
-          {AMANA_ALERT_SEVERITIES.map((s) => {
-            const meta = AMANA_ALERT_SEVERITY_META[s];
-            const count = alerts?.counts[s] ?? 0;
-            return (
-              <span key={s} className="flex shrink-0 items-center gap-1.5">
-                <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", meta.dot)} />
-                <span className="hidden text-slate-500 md:inline">{meta.pluralLabel}</span>
-                <span
-                  className={cn(
-                    "font-semibold tabular-nums",
-                    count === 0 ? "text-slate-400" : "text-slate-900"
-                  )}
-                >
-                  {isLoading ? "…" : count}
-                </span>
-              </span>
-            );
-          })}
-        </span>
-
-        <span className="ml-auto flex shrink-0 items-center gap-0.5 text-xs font-medium text-slate-700">
-          <span className="hidden sm:inline">Voir les alertes</span>
-          <ChevronRight className="h-4 w-4 text-slate-400" />
-        </span>
-      </button>
+        <Bell className="h-4 w-4 text-slate-600" />
+        {!isLoading && total > 0 && (
+          <span
+            aria-hidden
+            data-testid={criticalCount > 0 ? "critical-indicator" : undefined}
+            className={cn(
+              "absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums text-white ring-2 ring-white",
+              criticalCount > 0 ? "bg-red-500" : "bg-slate-900"
+            )}
+          >
+            {total > 99 ? "99+" : total}
+          </span>
+        )}
+      </Button>
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-md">

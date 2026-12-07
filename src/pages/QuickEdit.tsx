@@ -49,6 +49,7 @@ const QuickEdit = () => {
   const { user } = useAuth();
   const isSales = user?.role === "SALES";
   const isAdmin = user?.role === "ADMIN";
+  const isSuivi = user?.role === "SUIVI";
   const quickUpdateMutation = useQuickUpdateOrder();
   const { data: products } = useProducts();
   const { data: deliveryServices } = useDeliveryServices();
@@ -285,7 +286,7 @@ const QuickEdit = () => {
   const productsLocked = Boolean(order) && !isOpenOrderStatus(order.status);
   const totalPreview = calculateTotal(formData.items || [], formData.pillowItems || []);
 
-  if (!user || (!isSales && !isAdmin)) {
+  if (!user || (!isSales && !isAdmin && !isSuivi)) {
     return (
       <MainLayout>
         <div className="flex h-[50vh] items-center justify-center">

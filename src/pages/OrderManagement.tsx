@@ -1217,7 +1217,7 @@ const OrderMobileCard = memo(function OrderMobileCard({
                   WhatsApp client
                 </DropdownMenuItem>
               )}
-              {(isSales || isAdmin) && (
+              {(isSales || isAdmin || isSuivi) && (
                 <DropdownMenuItem onClick={() => onNavigateQuickEdit(Number(order.id))}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Quick edit
@@ -1485,7 +1485,7 @@ const OrderRow = memo(function OrderRow({
                   WhatsApp client
                 </DropdownMenuItem>
               )}
-              {(isSales || isAdmin) && (
+              {(isSales || isAdmin || isSuivi) && (
                 <DropdownMenuItem onClick={() => onNavigateQuickEdit(Number(order.id))}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Quick edit

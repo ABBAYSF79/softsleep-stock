@@ -121,6 +121,57 @@ router.get('/alerts', authMiddleware, async (req, res) => {
 });
 
 /**
+ * GET /api/amana-management/departures?days=14
+ * Orders that entered IN_PROCESS per Morocco calendar day (any current status).
+ */
+router.get('/departures', authMiddleware, async (req, res) => {
+  try {
+    const days = parsePositiveInt(firstQueryString(req.query.days)) ?? 14;
+    const result = await service.departuresSummary({ user: req.user!, days });
+    res.json(result);
+  } catch (error) {
+    const mapped = amanaParcelErrorToHttp(error);
+    if (mapped) return res.status(mapped.status).json(mapped.body);
+    console.error('Error loading Amana departures:', error);
+    res.status(500).json({ error: 'Failed to load Amana departures' });
+  }
+});
+
+/**
+ * GET /api/amana-management/daily-report?date=YYYY-MM-DD (default: today in Morocco)
+ */
+router.get('/daily-report', authMiddleware, async (req, res) => {
+  try {
+    const result = await service.dailyReport({
+      user: req.user!,
+      date: firstQueryString(req.query.date),
+    });
+    res.json(result);
+  } catch (error) {
+    const mapped = amanaParcelErrorToHttp(error);
+    if (mapped) return res.status(mapped.status).json(mapped.body);
+    console.error('Error building Amana daily report:', error);
+    res.status(500).json({ error: 'Failed to build Amana daily report' });
+  }
+});
+
+/**
+ * GET /api/amana-management/departures/:date (YYYY-MM-DD)
+ * Orders that departed on that day.
+ */
+router.get('/departures/:date', authMiddleware, async (req, res) => {
+  try {
+    const result = await service.departuresForDay({ user: req.user!, date: req.params.date });
+    res.json(result);
+  } catch (error) {
+    const mapped = amanaParcelErrorToHttp(error);
+    if (mapped) return res.status(mapped.status).json(mapped.body);
+    console.error('Error loading Amana departures for day:', error);
+    res.status(500).json({ error: 'Failed to load Amana departures for day' });
+  }
+});
+
+/**
  * POST /api/amana-management/backfill
  * Admin-only idempotent backfill for existing Amana + IN_PROCESS orders.
  */

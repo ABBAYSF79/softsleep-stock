@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckSquare,
+  ClipboardList,
   FileSpreadsheet,
   Loader2,
   MessageCircle,
@@ -14,21 +15,35 @@ import { MainLayout } from "@/components/layout/MainLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { PaginationControls } from "@/components/ui/pagination-controls";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { BarcodeDialog } from "@/components/orders/BarcodeDialog";
 import { OrderManagementDialog } from "@/components/orders/OrderManagementDialog";
 import { AmanaParcelStatusDialog } from "@/components/amana/AmanaParcelStatusDialog";
 import { AmanaParcelCard } from "@/components/amana/AmanaParcelCard";
 import { AmanaParcelHistorySheet } from "@/components/amana/AmanaParcelHistorySheet";
+import { OrderFollowUpSheet } from "@/components/orders/OrderFollowUpSheet";
+import { SuiviWhatsAppDialog } from "@/components/orders/SuiviWhatsAppDialog";
+import {
+  suiviWhatsAppTemplateForAmanaStatus,
+  type SuiviWhatsAppTemplateId,
+} from "@/utils/suiviWhatsAppTemplates";
 import { AmanaSmartCopyDialog } from "@/components/amana/AmanaSmartCopyDialog";
 import { AmanaParcelAlerts } from "@/components/amana/AmanaParcelAlerts";
+import { AmanaDailyReportDialog } from "@/components/amana/AmanaDailyReportDialog";
+import {
+  AmanaDeparturesCard,
+  AmanaDeparturesDaySheet,
+} from "@/components/amana/AmanaDepartures";
 import {
   AmanaStatusOverview,
   AMANA_STATUS_FILTER_UNINITIALIZED,
@@ -36,13 +51,15 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
+  DeliveredByCancelledError,
   fetchAmanaManagementExport,
+  useAmanaDepartures,
   useAmanaManagementOrders,
   useAmanaParcelAlerts,
   useAmanaParcelStatuses,
-  useDeliveryServices,
   useInitializeAmanaParcel,
   useUpdateAmanaParcelStatus,
+  useUpdateOrderStatus,
   type AmanaManagementOrderRow,
 } from "@/hooks/useApi";
 import { copyText } from "@/utils/clipboard";
@@ -58,7 +75,6 @@ const AmanaManagement = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [cityFilter, setCityFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(24);
   const debouncedSearch = useDebounce(searchQuery, 150);
@@ -66,6 +82,15 @@ const AmanaManagement = () => {
   const [barcodeValue, setBarcodeValue] = useState<string | null>(null);
   const [statusOrder, setStatusOrder] = useState<AmanaManagementOrderRow | null>(null);
   const [historyOrder, setHistoryOrder] = useState<AmanaManagementOrderRow | null>(null);
+  const [suiviOrder, setSuiviOrder] = useState<AmanaManagementOrderRow | null>(null);
+  const [deliverOrder, setDeliverOrder] = useState<AmanaManagementOrderRow | null>(null);
+  const [departuresDay, setDeparturesDay] = useState<string | null>(null);
+  const [whatsapp, setWhatsapp] = useState<{
+    order: unknown;
+    template: SuiviWhatsAppTemplateId;
+  } | null>(null);
+  const [whatsappLoadingId, setWhatsappLoadingId] = useState<number | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const [viewingOrder, setViewingOrder] = useState<any>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [loadingOrderId, setLoadingOrderId] = useState<number | null>(null);
@@ -75,14 +100,19 @@ const AmanaManagement = () => {
   const selectedIdList = useMemo(() => [...selectedIds], [selectedIds]);
 
   const { data: statusCatalog = [], isLoading: statusesLoading } = useAmanaParcelStatuses();
-  const { data: deliveryServices } = useDeliveryServices();
   const updateStatus = useUpdateAmanaParcelStatus();
   const initializeParcel = useInitializeAmanaParcel();
+  const updateOrderStatus = useUpdateOrderStatus();
   const {
     data: alertsData,
     isLoading: alertsLoading,
     refetch: refetchAlerts,
   } = useAmanaParcelAlerts();
+  const {
+    data: departures,
+    isLoading: departuresLoading,
+    refetch: refetchDepartures,
+  } = useAmanaDepartures(14);
 
   const filters = useMemo(
     () => ({
@@ -90,9 +120,8 @@ const AmanaManagement = () => {
       limit: itemsPerPage,
       search: debouncedSearch || undefined,
       status: statusFilter !== "all" ? statusFilter : undefined,
-      city: cityFilter !== "all" ? cityFilter : undefined,
     }),
-    [currentPage, itemsPerPage, debouncedSearch, statusFilter, cityFilter]
+    [currentPage, itemsPerPage, debouncedSearch, statusFilter]
   );
 
   const {
@@ -117,7 +146,7 @@ const AmanaManagement = () => {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedIds(new Set());
-  }, [debouncedSearch, statusFilter, cityFilter]);
+  }, [debouncedSearch, statusFilter]);
 
   const pageIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const selectedCount = selectedIds.size;
@@ -152,7 +181,7 @@ const AmanaManagement = () => {
       const result = await fetchAmanaManagementExport(
         ids.length
           ? { orderIds: ids }
-          : { search: filters.search, status: filters.status, city: filters.city }
+          : { search: filters.search, status: filters.status }
       );
       if (result.data.length === 0) {
         toast.message("Aucune commande à exporter");
@@ -175,40 +204,12 @@ const AmanaManagement = () => {
     }
   };
 
-  const cityOptions = useMemo(() => {
-    const cities = new Set<string>();
-    if (Array.isArray(deliveryServices)) {
-      for (const s of deliveryServices) {
-        let parsed: unknown = s.cities;
-        if (typeof s.cities === "string") {
-          try {
-            parsed = JSON.parse(s.cities);
-          } catch {
-            parsed = [];
-          }
-        }
-        if (Array.isArray(parsed)) {
-          for (const c of parsed) {
-            if (typeof c === "string" && c.trim()) cities.add(c.trim());
-          }
-        }
-      }
-    }
-    for (const row of rows) {
-      if (row.city?.trim()) cities.add(row.city.trim());
-    }
-    return [...cities].sort((a, b) => a.localeCompare(b, "fr"));
-  }, [deliveryServices, rows]);
-
   const activeFiltersCount =
-    (searchQuery.trim() ? 1 : 0) +
-    (statusFilter !== "all" ? 1 : 0) +
-    (cityFilter !== "all" ? 1 : 0);
+    (searchQuery.trim() ? 1 : 0) + (statusFilter !== "all" ? 1 : 0);
 
   const clearFilters = () => {
     setSearchQuery("");
     setStatusFilter("all");
-    setCityFilter("all");
     setCurrentPage(1);
   };
 
@@ -246,6 +247,37 @@ const AmanaManagement = () => {
     },
     [statusOrder, initializeParcel, updateStatus, refetch]
   );
+
+  const handleOpenWhatsApp = useCallback(async (row: AmanaManagementOrderRow) => {
+    setWhatsappLoadingId(row.id);
+    try {
+      // Templates need price and products, which the Amana list does not carry.
+      const { data } = await api.get(`/orders/${row.id}`);
+      setWhatsapp({
+        order: data,
+        template: suiviWhatsAppTemplateForAmanaStatus(row.amanaTracking?.status?.code),
+      });
+    } catch (err) {
+      const apiError = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      toast.error(apiError || "Impossible de charger la commande");
+    } finally {
+      setWhatsappLoadingId(null);
+    }
+  }, []);
+
+  const handleConfirmDelivered = async () => {
+    if (!deliverOrder) return;
+    const orderId = deliverOrder.id;
+    try {
+      await updateOrderStatus.mutateAsync({ id: orderId, status: "DELIVERED" });
+      toast.success(`Commande #${orderId} marquée livrée`);
+      setDeliverOrder(null);
+      refetch();
+      refetchAlerts();
+    } catch (err) {
+      if (err instanceof DeliveredByCancelledError) return;
+    }
+  };
 
   if (error) {
     return (
@@ -285,20 +317,40 @@ const AmanaManagement = () => {
               </Badge>
             )}
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              refetch();
-              refetchAlerts();
-            }}
-            disabled={isRefetching}
-            className="h-8 shrink-0"
-          >
-            <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", isRefetching && "animate-spin")} />
-            Actualiser
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 px-2.5 [&_svg]:size-3.5"
+              onClick={() => setReportOpen(true)}
+            >
+              <ClipboardList />
+              <span className="hidden sm:inline">Rapport du jour</span>
+            </Button>
+            <AmanaParcelAlerts
+              alerts={alertsData}
+              isLoading={alertsLoading}
+              statusCatalog={statusCatalog}
+              loadingOrderId={loadingOrderId}
+              onOpenOrder={handleViewOrder}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refetch();
+                refetchAlerts();
+                refetchDepartures();
+              }}
+              disabled={isRefetching}
+              className="h-8 shrink-0"
+            >
+              <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", isRefetching && "animate-spin")} />
+              Actualiser
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
@@ -312,19 +364,6 @@ const AmanaManagement = () => {
                 className="h-8 pl-8 text-sm"
               />
             </div>
-            <Select value={cityFilter} onValueChange={setCityFilter}>
-              <SelectTrigger className="h-8 min-w-0 flex-1 text-sm sm:w-[160px] sm:flex-none">
-                <SelectValue placeholder="Ville" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Toutes les villes</SelectItem>
-                {cityOptions.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
             {activeFiltersCount > 0 && (
               <Button
                 type="button"
@@ -397,12 +436,10 @@ const AmanaManagement = () => {
           </div>
         </div>
 
-        <AmanaParcelAlerts
-          alerts={alertsData}
-          isLoading={alertsLoading}
-          statusCatalog={statusCatalog}
-          loadingOrderId={loadingOrderId}
-          onOpenOrder={handleViewOrder}
+        <AmanaDeparturesCard
+          summary={departures}
+          isLoading={departuresLoading}
+          onSelectDay={setDeparturesDay}
         />
 
         {!isLoading && !statusesLoading && (
@@ -448,6 +485,13 @@ const AmanaManagement = () => {
                   isLoadingDetails={loadingOrderId === row.id}
                   onViewDetails={() => handleViewOrder(row.id)}
                   onViewHistory={() => setHistoryOrder(row)}
+                  onOpenSuivi={() => setSuiviOrder(row)}
+                  onMarkDelivered={() => setDeliverOrder(row)}
+                  onOpenWhatsApp={canMutateStatus ? () => handleOpenWhatsApp(row) : undefined}
+                  isLoadingWhatsApp={whatsappLoadingId === row.id}
+                  isMarkingDelivered={
+                    updateOrderStatus.isPending && deliverOrder?.id === row.id
+                  }
                   onUpdateStatus={() => setStatusOrder(row)}
                   onOpenBarcode={() => {
                     if (row.trackingCode?.trim()) setBarcodeValue(row.trackingCode);
@@ -504,6 +548,26 @@ const AmanaManagement = () => {
         orderIds={selectedIdList}
       />
 
+      <AmanaDailyReportDialog open={reportOpen} onOpenChange={setReportOpen} />
+
+      <SuiviWhatsAppDialog
+        open={Boolean(whatsapp)}
+        onOpenChange={(open) => {
+          if (!open) setWhatsapp(null);
+        }}
+        order={whatsapp?.order ?? null}
+        initialTemplate={whatsapp?.template}
+      />
+
+      <AmanaDeparturesDaySheet
+        date={departuresDay}
+        onOpenChange={(open) => {
+          if (!open) setDeparturesDay(null);
+        }}
+        statusCatalog={statusCatalog}
+        onOpenOrder={handleViewOrder}
+      />
+
       <AmanaParcelHistorySheet
         open={Boolean(historyOrder)}
         onOpenChange={(open) => {
@@ -512,6 +576,55 @@ const AmanaManagement = () => {
         order={historyOrder}
         statusCatalog={statusCatalog}
       />
+
+      <OrderFollowUpSheet
+        open={Boolean(suiviOrder)}
+        onOpenChange={(open) => {
+          if (!open) setSuiviOrder(null);
+        }}
+        order={
+          suiviOrder
+            ? {
+                id: suiviOrder.id,
+                customerName: suiviOrder.customerName,
+                phone: suiviOrder.phone,
+                city: suiviOrder.city,
+                status: suiviOrder.orderStatus,
+              }
+            : null
+        }
+      />
+
+      <AlertDialog
+        open={Boolean(deliverOrder)}
+        onOpenChange={(open) => {
+          if (!open && !updateOrderStatus.isPending) setDeliverOrder(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Marquer la commande #{deliverOrder?.id} livrée ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Amana indique que le colis de {deliverOrder?.customerName} est livré. Le statut de la
+              commande passera de « En cours » à « Livrée » et elle sortira de cette liste.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateOrderStatus.isPending}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-green-600 hover:bg-green-700"
+              disabled={updateOrderStatus.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmDelivered();
+              }}
+            >
+              {updateOrderStatus.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Marquer livrée
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <OrderManagementDialog
         open={isDialogOpen}

@@ -95,6 +95,7 @@ describe("AmanaParcelCard initialization action", () => {
           canMutateStatus={canMutateStatus}
           onViewDetails={vi.fn()}
           onViewHistory={vi.fn()}
+          onOpenSuivi={vi.fn()}
           onUpdateStatus={onUpdateStatus}
           onOpenBarcode={vi.fn()}
           onCopyTracking={vi.fn()}
@@ -114,13 +115,163 @@ describe("AmanaParcelCard initialization action", () => {
     expect(onUpdateStatus).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps 'Modifier le statut' for tracked cards", () => {
+  it("shows 'Modifier' for tracked cards", () => {
     renderCard(trackedOrder);
-    expect(screen.getByRole("button", { name: /Modifier le statut/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Modifier$/ })).toBeEnabled();
   });
 
   it("hides the initialize action when the user cannot mutate", () => {
     renderCard(baseOrder, false);
     expect(screen.queryByRole("button", { name: /Initialiser le suivi/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("AmanaParcelCard details", () => {
+  function renderCard(order: AmanaManagementOrderRow) {
+    render(
+      <TooltipProvider>
+        <AmanaParcelCard
+          order={order}
+          statusCatalog={statuses}
+          canMutateStatus
+          onViewDetails={vi.fn()}
+          onViewHistory={vi.fn()}
+          onOpenSuivi={vi.fn()}
+          onUpdateStatus={vi.fn()}
+          onOpenBarcode={vi.fn()}
+          onCopyTracking={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+  }
+
+  it("shows the amount Amana must collect", () => {
+    renderCard({ ...trackedOrder, totalAmount: "1290.00" });
+    expect(screen.getByLabelText(/À encaisser : 1\s290 MAD/)).toBeInTheDocument();
+  });
+
+  it("shows the last note with its author and status", () => {
+    renderCard({
+      ...trackedOrder,
+      amanaTracking: {
+        ...trackedOrder.amanaTracking!,
+        lastNote: {
+          note: "Client ne répond pas",
+          changedAt: "2026-11-12T10:00:00.000Z",
+          status: statuses[1],
+          changedByName: "Sara",
+        },
+      },
+    });
+    const note = screen.getByLabelText("Dernière note");
+    expect(note).toHaveTextContent("Client ne répond pas");
+    expect(note).toHaveTextContent(/Sara · .* · Envoi arrivé/);
+  });
+
+  it("replaces the transit meter by the pickup countdown at the post office", () => {
+    renderCard({
+      ...trackedOrder,
+      amanaTracking: {
+        ...trackedOrder.amanaTracking!,
+        status: { code: "A_RECUPERER", label: "Envoi à récupérer", color: "orange" },
+        lastStatusAt: new Date().toISOString(),
+      },
+    });
+    expect(screen.getByRole("meter", { name: "Jours à la poste avant retour" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("meter", { name: "Jours depuis le départ Amana" })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("AmanaParcelCard WhatsApp action", () => {
+  function renderCard(order: AmanaManagementOrderRow, onOpenWhatsApp?: () => void) {
+    render(
+      <TooltipProvider>
+        <AmanaParcelCard
+          order={order}
+          statusCatalog={statuses}
+          canMutateStatus
+          onViewDetails={vi.fn()}
+          onViewHistory={vi.fn()}
+          onOpenSuivi={vi.fn()}
+          onUpdateStatus={vi.fn()}
+          onOpenBarcode={vi.fn()}
+          onCopyTracking={vi.fn()}
+          onOpenWhatsApp={onOpenWhatsApp}
+        />
+      </TooltipProvider>
+    );
+  }
+
+  it("opens WhatsApp for the client", async () => {
+    const user = userEvent.setup();
+    const onOpenWhatsApp = vi.fn();
+    renderCard(trackedOrder, onOpenWhatsApp);
+    await user.click(screen.getByRole("button", { name: "WhatsApp client" }));
+    expect(onOpenWhatsApp).toHaveBeenCalledTimes(1);
+  });
+
+  it("is disabled without a phone number", () => {
+    renderCard({ ...trackedOrder, phone: "" }, vi.fn());
+    expect(screen.getByRole("button", { name: "WhatsApp client" })).toBeDisabled();
+  });
+
+  it("is hidden when no handler is given", () => {
+    renderCard(trackedOrder);
+    expect(screen.queryByRole("button", { name: "WhatsApp client" })).not.toBeInTheDocument();
+  });
+});
+
+describe("AmanaParcelCard mark delivered action", () => {
+  const livreeOrder: AmanaManagementOrderRow = {
+    ...trackedOrder,
+    amanaTracking: {
+      ...trackedOrder.amanaTracking!,
+      status: { code: "LIVREE", label: "Livrée", color: "green" },
+    },
+  };
+
+  function renderCard(order: AmanaManagementOrderRow, canMutateStatus = true) {
+    const onMarkDelivered = vi.fn();
+    render(
+      <TooltipProvider>
+        <AmanaParcelCard
+          order={order}
+          statusCatalog={statuses}
+          canMutateStatus={canMutateStatus}
+          onViewDetails={vi.fn()}
+          onViewHistory={vi.fn()}
+          onOpenSuivi={vi.fn()}
+          onUpdateStatus={vi.fn()}
+          onOpenBarcode={vi.fn()}
+          onCopyTracking={vi.fn()}
+          onMarkDelivered={onMarkDelivered}
+        />
+      </TooltipProvider>
+    );
+    return { onMarkDelivered };
+  }
+
+  it("shows 'Marquer livrée' when Amana says Livrée and the order is still IN_PROCESS", async () => {
+    const user = userEvent.setup();
+    const { onMarkDelivered } = renderCard(livreeOrder);
+    await user.click(screen.getByRole("button", { name: /Marquer livrée/ }));
+    expect(onMarkDelivered).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides it for other Amana statuses", () => {
+    renderCard(trackedOrder);
+    expect(screen.queryByRole("button", { name: /Marquer livrée/ })).not.toBeInTheDocument();
+  });
+
+  it("hides it when the order is no longer IN_PROCESS", () => {
+    renderCard({ ...livreeOrder, orderStatus: "DELIVERED" });
+    expect(screen.queryByRole("button", { name: /Marquer livrée/ })).not.toBeInTheDocument();
+  });
+
+  it("hides it for roles that cannot mutate", () => {
+    renderCard(livreeOrder, false);
+    expect(screen.queryByRole("button", { name: /Marquer livrée/ })).not.toBeInTheDocument();
   });
 });

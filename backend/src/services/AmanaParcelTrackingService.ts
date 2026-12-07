@@ -29,6 +29,43 @@ import {
 
 type TxClient = Prisma.TransactionClient;
 
+const BUSINESS_TIME_ZONE = 'Africa/Casablanca';
+const ymdFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIME_ZONE });
+
+function moroccoYmd(date: Date): string {
+  return ymdFormatter.format(date);
+}
+
+function isValidYmd(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const probe = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return probe.toISOString().slice(0, 10) === value;
+}
+
+function addDaysToYmd(ymd: string, days: number): string {
+  const d = new Date(`${ymd}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 0 = Sunday … 6 = Saturday */
+function ymdWeekday(ymd: string): number {
+  return new Date(`${ymd}T12:00:00.000Z`).getUTCDay();
+}
+
+/**
+ * UTC range wide enough to cover Morocco days [fromYmd, toYmd] whatever the offset;
+ * callers must re-bucket rows with moroccoYmd().
+ */
+function dayWindow(fromYmd: string, toYmd: string): { gte: Date; lt: Date } {
+  const pad = 3 * 60 * 60 * 1000;
+  return {
+    gte: new Date(new Date(`${fromYmd}T00:00:00.000Z`).getTime() - pad),
+    lt: new Date(new Date(`${addDaysToYmd(toYmd, 1)}T00:00:00.000Z`).getTime() + pad),
+  };
+}
+
 export class AmanaParcelTrackingError extends Error {
   constructor(
     message: string,
@@ -54,6 +91,7 @@ export function amanaParcelErrorToHttp(
       INVALID_STATUS: 400,
       INVALID_NOTE: 400,
       INVALID_EXPORT_IDS: 400,
+      INVALID_DATE: 400,
       EXPORT_TOO_LARGE: 413,
       ALREADY_INITIALIZED: 409,
       FORBIDDEN: 403,
@@ -565,6 +603,7 @@ export class AmanaParcelTrackingService {
           createdAt: true,
           inProcessAt: true,
           status: true,
+          totalAmount: true,
           deliveryService: { select: { id: true, name: true } },
           amanaParcelTracking: {
             select: {
@@ -572,6 +611,17 @@ export class AmanaParcelTrackingService {
               status: true,
               initialStatusAt: true,
               lastStatusAt: true,
+              history: {
+                where: { note: { not: null } },
+                orderBy: [{ changedAt: 'desc' }, { id: 'desc' }],
+                take: 1,
+                select: {
+                  note: true,
+                  changedAt: true,
+                  newStatus: true,
+                  changedBy: { select: { name: true } },
+                },
+              },
             },
           },
         },
@@ -580,26 +630,39 @@ export class AmanaParcelTrackingService {
     ]);
 
     return {
-      data: orders.map((o) => ({
-        id: o.id,
-        customerName: o.customerName,
-        phone: o.phone,
-        city: o.city,
-        address: o.address,
-        trackingCode: o.trackingCode,
-        createdAt: o.createdAt,
-        inProcessAt: o.inProcessAt,
-        orderStatus: o.status,
-        deliveryService: o.deliveryService,
-        amanaTracking: o.amanaParcelTracking
-          ? {
-              id: o.amanaParcelTracking.id,
-              status: amanaParcelStatusMeta(o.amanaParcelTracking.status),
-              initialStatusAt: o.amanaParcelTracking.initialStatusAt,
-              lastStatusAt: o.amanaParcelTracking.lastStatusAt,
-            }
-          : null,
-      })),
+      data: orders.map((o) => {
+        const tracking = o.amanaParcelTracking;
+        const lastNote = tracking?.history[0];
+        return {
+          id: o.id,
+          customerName: o.customerName,
+          phone: o.phone,
+          city: o.city,
+          address: o.address,
+          trackingCode: o.trackingCode,
+          createdAt: o.createdAt,
+          inProcessAt: o.inProcessAt,
+          orderStatus: o.status,
+          totalAmount: o.totalAmount.toString(),
+          deliveryService: o.deliveryService,
+          amanaTracking: tracking
+            ? {
+                id: tracking.id,
+                status: amanaParcelStatusMeta(tracking.status),
+                initialStatusAt: tracking.initialStatusAt,
+                lastStatusAt: tracking.lastStatusAt,
+                lastNote: lastNote?.note
+                  ? {
+                      note: lastNote.note,
+                      changedAt: lastNote.changedAt,
+                      status: amanaParcelStatusMeta(lastNote.newStatus),
+                      changedByName: lastNote.changedBy?.name ?? null,
+                    }
+                  : null,
+              }
+            : null,
+        };
+      }),
       meta: {
         total,
         page,
@@ -905,6 +968,170 @@ export class AmanaParcelTrackingService {
     });
 
     return { changed: true, tracking: mapTracking(updated) };
+  }
+
+  static readonly DEPARTURES_MAX_DAYS = 90;
+
+  /**
+   * Daily departures (orders entering IN_PROCESS, by Order.inProcessAt) per Morocco calendar
+   * day, whatever their current status. Legacy orders without inProcessAt are not counted.
+   */
+  async departuresSummary(args: { user: User; days?: number; now?: Date }) {
+    const days = Math.min(
+      AmanaParcelTrackingService.DEPARTURES_MAX_DAYS,
+      Math.max(7, Math.floor(args.days ?? 14))
+    );
+    const today = moroccoYmd(args.now ?? new Date());
+    const firstDay = addDaysToYmd(today, -(days - 1));
+    const weekStart = addDaysToYmd(today, -((ymdWeekday(today) + 6) % 7));
+
+    const accessWhere = await this.buildAccessWhere(args.user);
+    const orders = await this.prisma.order.findMany({
+      where: {
+        AND: [accessWhere, { inProcessAt: dayWindow(firstDay, today) }],
+      },
+      select: { inProcessAt: true },
+    });
+
+    const counts = new Map<string, number>();
+    for (const o of orders) {
+      const ymd = moroccoYmd(o.inProcessAt!);
+      if (ymd < firstDay || ymd > today) continue;
+      counts.set(ymd, (counts.get(ymd) ?? 0) + 1);
+    }
+
+    const series = Array.from({ length: days }, (_, i) => {
+      const date = addDaysToYmd(firstDay, i);
+      return { date, count: counts.get(date) ?? 0 };
+    });
+    const sumFrom = (from: string) =>
+      series.reduce((sum, d) => (d.date >= from ? sum + d.count : sum), 0);
+
+    return {
+      today: counts.get(today) ?? 0,
+      yesterday: counts.get(addDaysToYmd(today, -1)) ?? 0,
+      thisWeek: sumFrom(weekStart),
+      total: series.reduce((sum, d) => sum + d.count, 0),
+      todayDate: today,
+      weekStart,
+      days: series,
+    };
+  }
+
+  /**
+   * End-of-day report for a Morocco calendar day: departures, Amana status changes logged that
+   * day (one count per parcel and status), orders closed as delivered, plus a live snapshot.
+   */
+  async dailyReport(args: { user: User; date?: string; now?: Date }) {
+    const now = args.now ?? new Date();
+    const date = args.date ?? moroccoYmd(now);
+    if (!isValidYmd(date)) {
+      throw new AmanaParcelTrackingError('date must be YYYY-MM-DD', 'INVALID_DATE');
+    }
+
+    const accessWhere = await this.buildAccessWhere(args.user);
+    const window = dayWindow(date, date);
+    const activeWhere = this.buildActiveBaseWhere(accessWhere, { referenceAt: now });
+
+    const [departures, history, deliveredOrders, atPostOffice, totalActive] = await Promise.all([
+      this.prisma.order.findMany({
+        where: { AND: [accessWhere, { inProcessAt: window }] },
+        select: { inProcessAt: true },
+      }),
+      this.prisma.amanaParcelTrackingHistory.findMany({
+        where: {
+          changedAt: window,
+          tracking: { order: accessWhere },
+        },
+        select: { amanaParcelTrackingId: true, newStatus: true, changedAt: true },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          AND: [accessWhere, { status: OrderStatus.DELIVERED, deliveredAt: window }],
+        },
+        select: { deliveredAt: true, totalAmount: true },
+      }),
+      this.prisma.order.count({
+        where: {
+          AND: [activeWhere, { amanaParcelTracking: { status: AmanaParcelStatus.A_RECUPERER } }],
+        },
+      }),
+      this.prisma.order.count({ where: activeWhere }),
+    ]);
+
+    const departed = departures.filter((o) => moroccoYmd(o.inProcessAt!) === date).length;
+
+    const parcelsByStatus = new Map<AmanaParcelStatus, Set<number>>();
+    for (const h of history) {
+      if (moroccoYmd(h.changedAt) !== date) continue;
+      const set = parcelsByStatus.get(h.newStatus) ?? new Set<number>();
+      set.add(h.amanaParcelTrackingId);
+      parcelsByStatus.set(h.newStatus, set);
+    }
+    const amanaStatusChanges = AMANA_PARCEL_STATUSES.map((code) => ({
+      ...amanaParcelStatusMeta(code),
+      count: parcelsByStatus.get(code)?.size ?? 0,
+    }));
+
+    const closedDelivered = deliveredOrders.filter((o) => moroccoYmd(o.deliveredAt!) === date);
+    const closedDeliveredAmount = closedDelivered.reduce(
+      (sum, o) => sum.add(o.totalAmount),
+      new Prisma.Decimal(0)
+    );
+
+    return {
+      date,
+      isToday: date === moroccoYmd(now),
+      generatedAt: now,
+      departed,
+      amanaStatusChanges,
+      ordersDelivered: {
+        count: closedDelivered.length,
+        amount: closedDeliveredAmount.toString(),
+      },
+      snapshot: { totalActive, atPostOffice },
+    };
+  }
+
+  /** Orders that departed on a given Morocco calendar day (YYYY-MM-DD). */
+  async departuresForDay(args: { user: User; date: string }) {
+    if (!isValidYmd(args.date)) {
+      throw new AmanaParcelTrackingError('date must be YYYY-MM-DD', 'INVALID_DATE');
+    }
+    const accessWhere = await this.buildAccessWhere(args.user);
+    const orders = await this.prisma.order.findMany({
+      where: {
+        AND: [accessWhere, { inProcessAt: dayWindow(args.date, args.date) }],
+      },
+      orderBy: [{ inProcessAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        customerName: true,
+        phone: true,
+        city: true,
+        trackingCode: true,
+        status: true,
+        inProcessAt: true,
+        amanaParcelTracking: { select: { status: true } },
+      },
+    });
+
+    const data = orders
+      .filter((o) => moroccoYmd(o.inProcessAt!) === args.date)
+      .map((o) => ({
+        id: o.id,
+        customerName: o.customerName,
+        phone: o.phone,
+        city: o.city,
+        trackingCode: o.trackingCode,
+        orderStatus: o.status,
+        departedAt: o.inProcessAt,
+        amanaStatus: o.amanaParcelTracking
+          ? amanaParcelStatusMeta(o.amanaParcelTracking.status)
+          : null,
+      }));
+
+    return { date: args.date, total: data.length, data };
   }
 
   private async buildAccessWhere(user: User): Promise<Prisma.OrderWhereInput> {

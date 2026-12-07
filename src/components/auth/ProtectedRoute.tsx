@@ -2,7 +2,13 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 
 const LIVREUR_ALLOWED_PATHS = ['/livreur/orders', '/livreur/stats'];
-const SUIVI_ALLOWED_PATHS = ['/orders-management', '/amana-management', '/products', '/delivery'];
+const SUIVI_ALLOWED_PATHS = [
+  '/orders-management',
+  '/amana-management',
+  '/products',
+  '/delivery',
+  '/quick-edit',
+];
 
 interface ProtectedRouteProps {
   children: React.ReactNode;

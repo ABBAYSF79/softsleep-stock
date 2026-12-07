@@ -22,13 +22,7 @@ import {
   openWhatsAppWithMessage,
   toWhatsAppPhone,
 } from "@/utils/order-utils";
-
-type TemplateId =
-  | "confirm"
-  | "shipping"
-  | "postOffice"
-  | "homeToday"
-  | "delayApology";
+import type { SuiviWhatsAppTemplateId as TemplateId } from "@/utils/suiviWhatsAppTemplates";
 
 const TEMPLATES: Array<{
   id: TemplateId;
@@ -79,23 +73,27 @@ interface SuiviWhatsAppDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   order: any | null;
+  /** Template selected when the dialog opens (default: confirm). */
+  initialTemplate?: TemplateId;
 }
 
 export function SuiviWhatsAppDialog({
   open,
   onOpenChange,
   order,
+  initialTemplate = "confirm",
 }: SuiviWhatsAppDialogProps) {
   const [message, setMessage] = useState("");
-  const [activeTemplate, setActiveTemplate] = useState<TemplateId>("confirm");
+  const [activeTemplate, setActiveTemplate] = useState<TemplateId>(initialTemplate);
   const [isSending, setIsSending] = useState(false);
 
   useEffect(() => {
     if (!open || !order) return;
-    setActiveTemplate("confirm");
-    setMessage(buildSuiviWhatsAppConfirmMessage(order));
+    const template = TEMPLATES.find((t) => t.id === initialTemplate) ?? TEMPLATES[0];
+    setActiveTemplate(template.id);
+    setMessage(template.build(order));
     setIsSending(false);
-  }, [open, order]);
+  }, [open, order, initialTemplate]);
 
   const phone = order?.phone?.trim() || "";
   const waPhone = useMemo(() => toWhatsAppPhone(phone), [phone]);

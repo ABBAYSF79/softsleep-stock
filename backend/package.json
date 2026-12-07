@@ -18,6 +18,7 @@
     "test:amana-parcel": "ts-node scripts/test-amana-parcel-tracking.ts",
     "test:amana-alerts": "ts-node scripts/test-amana-parcel-alerts.ts",
     "test:amana-initialize": "ts-node scripts/test-amana-parcel-initialize.ts",
+    "test:amana-departures": "ts-node scripts/test-amana-departures.ts",
     "seed:objectives": "ts-node scripts/seed-confirmation-objectives.ts",
     "test:livreur": "ts-node scripts/test-livreur-access.ts",
     "test:delivered-by": "ts-node scripts/test-delivered-by.ts",

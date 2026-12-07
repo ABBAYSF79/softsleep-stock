@@ -204,5 +204,5 @@ export const LivreurStatsOverview = ({
 };
 
 function formatMad(value: number) {
-  return `${value.toLocaleString("fr-MA", { maximumFractionDigits: 2 })} MAD`;
+  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} MAD`;
 }
