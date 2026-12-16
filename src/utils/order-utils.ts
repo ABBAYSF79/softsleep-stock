@@ -4,6 +4,7 @@ export const ORDER_STATUSES = {
   PENDING: { label: "Pending", value: "PENDING", color: "bg-yellow-100 text-yellow-800 hover:bg-yellow-100" },
   REPORTED: { label: "Reporté", value: "REPORTED", color: "bg-orange-100 text-orange-800 hover:bg-orange-100" },
   IN_PROCESS: { label: "In Process", value: "IN_PROCESS", color: "bg-blue-100 text-blue-800 hover:bg-blue-100" },
+  EXPEDIE: { label: "Expédié", value: "EXPEDIE", color: "bg-indigo-100 text-indigo-800 hover:bg-indigo-100" },
   DELIVERED: { label: "Delivered", value: "DELIVERED", color: "bg-green-100 text-green-800 hover:bg-green-100" },
   RETURNED: { label: "Returned", value: "RETURNED", color: "bg-red-100 text-red-800 hover:bg-red-100" },
 } as const;
@@ -12,6 +13,20 @@ export const ORDER_STATUSES = {
 export const isOpenOrderStatus = (status: string | null | undefined): boolean => {
   const s = status?.toUpperCase();
   return s === "PENDING" || s === "REPORTED";
+};
+
+export const isSoftSleepService = (
+  service: { fulfillmentMode?: string | null } | null | undefined
+): boolean => service?.fulfillmentMode === "SOFTSLEEP";
+
+export const formatExpedieDate = (value: string | Date | null | undefined): string => {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
 };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");

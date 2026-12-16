@@ -12,9 +12,14 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
-import { useAddOrderFollowUp, useOrderFollowUps } from "@/hooks/useApi";
+import {
+  useAddOrderFollowUp,
+  useOrderFollowUps,
+  useSoftSleepDeliveryAttempts,
+} from "@/hooks/useApi";
 import { cn } from "@/lib/utils";
 import type { OrderFollowUpItem } from "@/hooks/useApi";
+import { Badge } from "@/components/ui/badge";
 
 type OrderFollowUpSheetProps = {
   open: boolean;
@@ -25,6 +30,12 @@ type OrderFollowUpSheetProps = {
     phone?: string | null;
     city?: string | null;
     status?: string;
+    deliveryService?: { fulfillmentMode?: string | null } | null;
+    lastReturnedAttempt?: {
+      livreurName?: string;
+      endedAt?: string | Date | null;
+      note?: string | null;
+    } | null;
   } | null;
 };
 
@@ -95,14 +106,28 @@ export function FollowUpTimeline({
   );
 }
 
+const ATTEMPT_RESULT_LABEL: Record<string, string> = {
+  IN_PROGRESS: "En cours",
+  DELIVERED: "Livré",
+  RETURNED_TO_PENDING: "Remis en Pending",
+};
+
 export function OrderFollowUpSheet({ open, onOpenChange, order }: OrderFollowUpSheetProps) {
   const [content, setContent] = useState("");
   const orderId = order?.id ?? null;
+  const showSoftSleepHistory =
+    open &&
+    Boolean(orderId) &&
+    (order?.deliveryService?.fulfillmentMode === "SOFTSLEEP" ||
+      Boolean(order?.lastReturnedAttempt) ||
+      order?.status === "EXPEDIE");
 
   const historyQuery = useOrderFollowUps(orderId, open && Boolean(orderId));
+  const attemptsQuery = useSoftSleepDeliveryAttempts(showSoftSleepHistory ? orderId : null);
   const addMutation = useAddOrderFollowUp();
 
   const items = historyQuery.data?.items ?? [];
+  const attempts = attemptsQuery.data?.attempts ?? [];
   const phoneCity = [order?.phone, order?.city].filter(Boolean).join(" · ");
 
   const handleSubmit = (e: FormEvent) => {
@@ -199,6 +224,49 @@ export function OrderFollowUpSheet({ open, onOpenChange, order }: OrderFollowUpS
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5"
           data-testid="suivi-history"
         >
+          {showSoftSleepHistory && (
+            <div className="mb-5 space-y-2">
+              <h3 className="text-sm font-semibold text-indigo-900">
+                Historique SoftSleep (tentatives)
+              </h3>
+              {attemptsQuery.isLoading ? (
+                <div className="flex items-center gap-2 py-3 text-sm text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Chargement…
+                </div>
+              ) : attempts.length === 0 ? (
+                <p className="text-sm text-slate-500">Aucune tentative d&apos;expédition.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {attempts.map((a) => (
+                    <li
+                      key={a.id}
+                      className="rounded-md border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-indigo-950">
+                          Tentative #{a.attemptNumber} · {a.livreur.name}
+                        </span>
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          {ATTEMPT_RESULT_LABEL[a.result] ?? a.result}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {formatFollowUpTimestamp(a.startedAt)}
+                        {a.endedAt ? ` → ${formatFollowUpTimestamp(a.endedAt)}` : ""}
+                      </p>
+                      {a.note?.trim() ? (
+                        <p className="mt-1 text-xs text-indigo-800">
+                          <span className="font-semibold">Motif:</span> {a.note.trim()}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           <h3 className="mb-3 text-sm font-semibold text-slate-800">Historique du suivi</h3>
 
           {historyQuery.isLoading ? (

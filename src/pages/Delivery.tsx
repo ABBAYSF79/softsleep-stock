@@ -103,6 +103,7 @@ const Delivery = () => {
           <TableHeader>
             <TableRow>
               <TableHead>Service Name</TableHead>
+              <TableHead>Mode</TableHead>
               <TableHead>Cities</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Actions</TableHead>
@@ -112,6 +113,21 @@ const Delivery = () => {
             {filteredServices?.map((service) => (
               <TableRow key={service.id}>
                 <TableCell className="font-medium">{service.name}</TableCell>
+                <TableCell>
+                  <Badge variant="outline" className={
+                    service.fulfillmentMode === "SOFTSLEEP"
+                      ? "bg-indigo-50 text-indigo-700"
+                      : service.fulfillmentMode === "AMANA"
+                        ? "bg-sky-50 text-sky-700"
+                        : ""
+                  }>
+                    {service.fulfillmentMode === "SOFTSLEEP"
+                      ? "SoftSleep"
+                      : service.fulfillmentMode === "AMANA"
+                        ? "Amana"
+                        : "Autre"}
+                  </Badge>
+                </TableCell>
                 <TableCell>
                   <div className="flex flex-wrap gap-1">
                     {service.cities.map((city: string) => (

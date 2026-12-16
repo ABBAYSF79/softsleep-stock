@@ -5,20 +5,11 @@ import { formatPrice, formatVariantDetails, getProductName } from "./order-utils
 export type OrdersPdfExportOptions = {
   title?: string;
   filterLines?: string[];
-  /** When true, adds a Statut column (order.status). */
+  /** @deprecated Status column removed from PDF export. */
   showStatus?: boolean;
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  PENDING: "Pending",
-  REPORTED: "Reporté",
-  IN_PROCESS: "In Process",
-  DELIVERED: "Delivered",
-  RETURNED: "Returned",
-};
-
 function buildOrdersExportElement(orders: any[], options?: OrdersPdfExportOptions) {
-  const showStatus = Boolean(options?.showStatus);
   const root = document.createElement("div");
   root.style.fontFamily = "Arial, 'Segoe UI', Tahoma, sans-serif";
   root.style.color = "#0f172a";
@@ -77,15 +68,13 @@ function buildOrdersExportElement(orders: any[], options?: OrdersPdfExportOption
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
   const headers: Array<{ label: string; width?: string }> = [
-    { label: "N°", width: showStatus ? "5%" : "6%" },
-    { label: "Client", width: showStatus ? "12%" : "14%" },
-    { label: "Téléphone", width: "10%" },
-    { label: "Ville", width: "9%" },
-    { label: "Adresse", width: showStatus ? "14%" : "16%" },
-    { label: "Produit et dimension", width: showStatus ? "24%" : "28%" },
-    { label: "Qté", width: "5%" },
-    ...(showStatus ? [{ label: "Statut", width: "10%" }] : []),
-    { label: "Prix", width: "8%" },
+    { label: "N°", width: "7%" },
+    { label: "Client", width: "15%" },
+    { label: "Téléphone", width: "12%" },
+    { label: "Ville", width: "11%" },
+    { label: "Adresse", width: "18%" },
+    { label: "Produit et dimension", width: "27%" },
+    { label: "Prix", width: "10%" },
   ];
 
   headers.forEach((h) => {
@@ -119,8 +108,6 @@ function buildOrdersExportElement(orders: any[], options?: OrdersPdfExportOption
   orders.forEach((order, orderIndex) => {
     const items = Array.isArray(order?.items) ? order.items : [];
     const rowsCount = Math.max(items.length, 1);
-    const statusRaw = String(order?.status ?? "");
-    const statusLabel = STATUS_LABELS[statusRaw] || statusRaw || "-";
 
     for (let i = 0; i < rowsCount; i += 1) {
       const tr = document.createElement("tr");
@@ -153,18 +140,9 @@ function buildOrdersExportElement(orders: any[], options?: OrdersPdfExportOption
       const name = it ? getProductName(it) : "";
       const variant = it ? formatVariantDetails(it) : "";
       const productAndDimension = [name, variant].filter(Boolean).join(" — ");
-      const qty = it ? String(it?.quantity ?? 0) : "";
-
       tr.appendChild(cell(productAndDimension));
-      tr.appendChild(cell(String(qty)));
 
       if (i === 0) {
-        if (showStatus) {
-          const statusCell = cell(statusLabel);
-          statusCell.rowSpan = rowsCount;
-          tr.appendChild(statusCell);
-        }
-
         const totalCell = cell(`MAD ${formatPrice(order?.totalAmount)}`);
         totalCell.rowSpan = rowsCount;
         totalCell.style.fontWeight = "700";

@@ -388,6 +388,8 @@ export class AmanaParcelTrackingService {
       {
         status: OrderStatus.IN_PROCESS,
         createdAt: { gte: createdSince },
+        // SoftSleep board owns SoftSleep services; keep Amana/OTHER/null here.
+        NOT: { deliveryService: { fulfillmentMode: 'SOFTSLEEP' } },
       },
     ];
 

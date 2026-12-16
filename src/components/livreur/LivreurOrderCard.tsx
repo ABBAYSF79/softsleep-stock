@@ -1,9 +1,16 @@
-import { CheckCircle2, Copy, MapPin, MessageCircle, MessageSquare, Phone, UserCheck } from "lucide-react";
+import { CheckCircle2, Copy, MapPin, MessageCircle, MessageSquare, Phone, Truck, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
+import { DejaExpedieHint } from "@/components/orders/DejaExpedieHint";
 import { ReportedUntilChip } from "@/components/orders/ReportDateFields";
-import { buildOrderCopyText, formatPrice, isOpenOrderStatus, openWhatsAppLocationRequest } from "@/utils/order-utils";
+import {
+  buildOrderCopyText,
+  formatPrice,
+  isOpenOrderStatus,
+  isSoftSleepService,
+  openWhatsAppLocationRequest,
+} from "@/utils/order-utils";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -12,7 +19,9 @@ interface LivreurOrderCardProps {
   onOpen: (order: any) => void;
   onCall: (phone: string) => void;
   onMarkDelivered: (order: any) => void;
+  onTakeOrder?: (order: any) => void;
   isMarkingDelivered?: boolean;
+  isTaking?: boolean;
 }
 
 export const LivreurOrderCard = ({
@@ -20,11 +29,15 @@ export const LivreurOrderCard = ({
   onOpen,
   onCall,
   onMarkDelivered,
+  onTakeOrder,
   isMarkingDelivered,
+  isTaking,
 }: LivreurOrderCardProps) => {
   const phone = order.phone?.trim();
   const isPending = isOpenOrderStatus(order.status);
+  const isExpedie = order.status === "EXPEDIE";
   const isDelivered = order.status === "DELIVERED";
+  const softSleep = isSoftSleepService(order.deliveryService);
 
   const handleWhatsAppLocation = () => {
     if (!phone) {
@@ -52,7 +65,9 @@ export const LivreurOrderCard = ({
         "overflow-hidden shadow-sm transition-shadow active:shadow-md",
         isDelivered
           ? "border-emerald-300/90 bg-gradient-to-b from-emerald-50/90 to-green-50/40"
-          : "border-slate-200/90 bg-white"
+          : isExpedie
+            ? "border-indigo-300/90 bg-gradient-to-b from-indigo-50/80 to-white"
+            : "border-slate-200/90 bg-white"
       )}
       onClick={() => onOpen(order)}
     >
@@ -62,14 +77,16 @@ export const LivreurOrderCard = ({
             "flex items-start justify-between gap-2 border-b px-4 py-3",
             isDelivered
               ? "border-emerald-200/80 bg-emerald-100/70"
-              : "border-slate-100 bg-slate-50/80"
+              : isExpedie
+                ? "border-indigo-200/80 bg-indigo-100/50"
+                : "border-slate-100 bg-slate-50/80"
           )}
         >
           <div>
             <p
               className={cn(
                 "text-xs font-medium uppercase tracking-wide",
-                isDelivered ? "text-emerald-700" : "text-muted-foreground"
+                isDelivered ? "text-emerald-700" : isExpedie ? "text-indigo-700" : "text-muted-foreground"
               )}
             >
               Commande
@@ -77,15 +94,19 @@ export const LivreurOrderCard = ({
             <p
               className={cn(
                 "text-lg font-bold tabular-nums",
-                isDelivered ? "text-emerald-800" : "text-matles-700"
+                isDelivered ? "text-emerald-800" : isExpedie ? "text-indigo-800" : "text-matles-700"
               )}
             >
               #{order.id}
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
-            {isDelivered && <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden />}
-            <OrderStatusBadge status={order.status} />
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-1.5">
+              {isDelivered && <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden />}
+              {isExpedie && <Truck className="h-4 w-4 text-indigo-600" aria-hidden />}
+              <OrderStatusBadge status={order.status} />
+            </div>
+            <DejaExpedieHint order={order} className="max-w-[160px] text-right text-[10px] leading-snug text-indigo-700" />
           </div>
         </div>
 
@@ -93,7 +114,8 @@ export const LivreurOrderCard = ({
           <div>
             <p className="text-base font-semibold text-slate-900">{order.customerName}</p>
             <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-800">
-              {formatPrice(order.totalAmount)} <span className="text-sm font-medium text-muted-foreground">MAD</span>
+              {formatPrice(order.totalAmount)}{" "}
+              <span className="text-sm font-medium text-muted-foreground">MAD</span>
             </p>
           </div>
 
@@ -182,7 +204,35 @@ export const LivreurOrderCard = ({
             </Button>
           </div>
 
-          {isPending && (
+          {isPending && softSleep && onTakeOrder && (
+            <Button
+              type="button"
+              className="h-12 w-full bg-indigo-600 text-base font-semibold hover:bg-indigo-700"
+              disabled={isTaking}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTakeOrder(order);
+              }}
+            >
+              {isTaking ? "En cours..." : "Prendre (Expédier)"}
+            </Button>
+          )}
+
+          {isExpedie && (
+            <Button
+              type="button"
+              className="h-12 w-full bg-matles-600 text-base font-semibold hover:bg-matles-700"
+              disabled={isMarkingDelivered}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkDelivered(order);
+              }}
+            >
+              {isMarkingDelivered ? "En cours..." : "Marquer comme livré"}
+            </Button>
+          )}
+
+          {isPending && !softSleep && (
             <Button
               type="button"
               className="h-12 w-full bg-matles-600 text-base font-semibold hover:bg-matles-700"

@@ -12,7 +12,15 @@ export function isOpenOrderStatus(status: OrderStatus | string | null | undefine
 
 /** Statuses where product / accessory stock has been deducted for the order. */
 export function isStockDeductedStatus(status: OrderStatus | string | null | undefined): boolean {
-  return status === OrderStatus.IN_PROCESS || status === OrderStatus.DELIVERED;
+  return (
+    status === OrderStatus.IN_PROCESS ||
+    status === OrderStatus.EXPEDIE ||
+    status === OrderStatus.DELIVERED
+  );
+}
+
+export function isExpedieStatus(status: OrderStatus | string | null | undefined): boolean {
+  return status === OrderStatus.EXPEDIE;
 }
 
 export class ReportDateError extends Error {}

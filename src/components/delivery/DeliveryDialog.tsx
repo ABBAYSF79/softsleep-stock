@@ -32,6 +32,7 @@ export const DeliveryDialog = ({ open, onOpenChange, delivery }: DeliveryDialogP
   const [formData, setFormData] = useState({
     name: "",
     active: true,
+    fulfillmentMode: "OTHER" as "AMANA" | "SOFTSLEEP" | "OTHER",
     cities: [] as string[]
   });
   const [newCity, setNewCity] = useState("");
@@ -45,12 +46,14 @@ export const DeliveryDialog = ({ open, onOpenChange, delivery }: DeliveryDialogP
       setFormData({
         name: delivery.name || "",
         active: delivery.active ?? true,
+        fulfillmentMode: (delivery.fulfillmentMode as "AMANA" | "SOFTSLEEP" | "OTHER") || "OTHER",
         cities: Array.isArray(delivery.cities) ? delivery.cities : []
       });
     } else {
       setFormData({
         name: "",
         active: true,
+        fulfillmentMode: "OTHER",
         cities: []
       });
     }
@@ -158,6 +161,30 @@ export const DeliveryDialog = ({ open, onOpenChange, delivery }: DeliveryDialogP
                 onCheckedChange={(checked) => setFormData(prev => ({ ...prev, active: checked }))}
               />
               <Label htmlFor="active">Active</Label>
+            </div>
+          )}
+
+          {!citiesOnly && (
+            <div className="space-y-2">
+              <Label htmlFor="fulfillmentMode">Mode de livraison</Label>
+              <select
+                id="fulfillmentMode"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={formData.fulfillmentMode}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    fulfillmentMode: e.target.value as "AMANA" | "SOFTSLEEP" | "OTHER",
+                  }))
+                }
+              >
+                <option value="OTHER">Autre</option>
+                <option value="AMANA">Amana</option>
+                <option value="SOFTSLEEP">SoftSleep Delivery</option>
+              </select>
+              <p className="text-xs text-muted-foreground">
+                SoftSleep utilise le statut Expédié avec assignation livreur.
+              </p>
             </div>
           )}
 

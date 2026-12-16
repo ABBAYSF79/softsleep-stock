@@ -96,6 +96,13 @@ export const NAV_ITEMS: NavItem[] = [
     suiviAllowed: true,
   },
   {
+    title: "SoftSleep Delivery",
+    path: "/softsleep-delivery",
+    icon: Truck,
+    group: "orders",
+    suiviAllowed: true,
+  },
+  {
     title: "Quick Edit",
     path: "/quick-edit",
     icon: Pencil,

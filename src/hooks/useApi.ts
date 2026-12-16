@@ -389,6 +389,10 @@ export interface OrderStatusUpdate {
   reportReason?: string;
   /** Livreur credited when ADMIN / SUIVI marks DELIVERED (required if the service has 2+ livreurs) */
   deliveredByUserId?: number | null;
+  /** SoftSleep: livreur assigned when Admin Expédie */
+  assignedLivreurId?: number | null;
+  /** SoftSleep: required when Admin restores EXPEDIE → PENDING */
+  restoreReason?: string;
 }
 
 export const useUpdateOrderStatus = () => {
@@ -460,6 +464,10 @@ export const useUpdateOrderStatus = () => {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['orders-stats'] });
       queryClient.invalidateQueries({ queryKey: ['livreur-stats'] });
+      queryClient.invalidateQueries({ queryKey: ['softsleep-delivery'] });
+      queryClient.invalidateQueries({ queryKey: ['livreur-workload'] });
+      queryClient.invalidateQueries({ queryKey: ['order-followups'] });
+      queryClient.invalidateQueries({ queryKey: ['softsleep-delivery', 'attempts'] });
     },
   });
 };
@@ -1500,6 +1508,160 @@ export const useInitializeAmanaParcel = () => {
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || "Échec de l'initialisation du suivi Amana");
+    },
+  });
+};
+
+export type SoftSleepWorkloadRow = {
+  livreurId: number;
+  name: string;
+  expedieCount: number;
+};
+
+export type SoftSleepDeliveryOrderRow = {
+  id: number;
+  customerName: string;
+  phone?: string | null;
+  city?: string | null;
+  status: string;
+  expedieAt?: string | null;
+  assignedLivreurId?: number | null;
+  assignedLivreur?: { id: number; name: string } | null;
+  deliveryService?: { id: number; name: string; fulfillmentMode?: string } | null;
+  totalAmount?: number | string;
+  attemptCount?: number;
+  orderItems?: any[];
+  pillowItems?: any[];
+};
+
+export const useLivreurWorkload = (
+  deliveryServiceId?: number | null,
+  options?: { enabled?: boolean }
+) => {
+  return useQuery({
+    queryKey: ['livreur-workload', deliveryServiceId ?? 'all'],
+    enabled: options?.enabled !== false,
+    queryFn: async () => {
+      const { data } = await api.get('/orders/livreur-workload', {
+        params: deliveryServiceId ? { deliveryServiceId } : {},
+      });
+      return data as SoftSleepWorkloadRow[];
+    },
+  });
+};
+
+export const useSoftSleepWorkload = () => {
+  return useQuery({
+    queryKey: ['softsleep-delivery', 'workload'],
+    queryFn: async () => {
+      const { data } = await api.get('/softsleep-delivery/workload');
+      return data as SoftSleepWorkloadRow[];
+    },
+  });
+};
+
+export type SoftSleepLivreurReportRow = {
+  livreurId: number;
+  name: string;
+  expedied: number;
+  delivered: number;
+  returned: number;
+  inRoute: number;
+  successRate: number | null;
+  amountDelivered: string;
+  performance: 'excellent' | 'good' | 'average' | 'weak' | 'idle';
+};
+
+export type SoftSleepDeliveryReport = {
+  from: string;
+  to: string;
+  isToday: boolean;
+  generatedAt: string;
+  totals: {
+    expedied: number;
+    delivered: number;
+    returned: number;
+    inRoute: number;
+    amountDelivered: string;
+    successRate: number | null;
+  };
+  livreurs: SoftSleepLivreurReportRow[];
+};
+
+export const useSoftSleepDeliveryReport = (
+  params: { date?: string | null; days?: number | null; from?: string | null; to?: string | null },
+  enabled = true
+) => {
+  return useQuery({
+    queryKey: ['softsleep-delivery', 'report', params],
+    enabled,
+    queryFn: async () => {
+      const query: Record<string, string | number> = {};
+      if (params.days) query.days = params.days;
+      else if (params.from && params.to) {
+        query.from = params.from;
+        query.to = params.to;
+      } else if (params.date) {
+        query.date = params.date;
+      }
+      const { data } = await api.get('/softsleep-delivery/report', { params: query });
+      return data as SoftSleepDeliveryReport;
+    },
+  });
+};
+
+export const useSoftSleepDeliveryOrders = (filters: {
+  page?: number;
+  limit?: number;
+  search?: string;
+  assignedLivreurId?: number | null;
+}) => {
+  return useQuery({
+    queryKey: ['softsleep-delivery', 'list', filters],
+    queryFn: async () => {
+      const { data } = await api.get('/softsleep-delivery', {
+        params: {
+          page: filters.page ?? 1,
+          limit: filters.limit ?? 25,
+          ...(filters.search ? { search: filters.search } : {}),
+          ...(filters.assignedLivreurId
+            ? { assignedLivreurId: filters.assignedLivreurId }
+            : {}),
+        },
+      });
+      return data as {
+        data: SoftSleepDeliveryOrderRow[];
+        meta: { total: number; page: number; limit: number; totalPages: number };
+      };
+    },
+  });
+};
+
+export type DeliveryAttemptRow = {
+  id: number;
+  attemptNumber: number;
+  result: string;
+  startedAt: string;
+  endedAt?: string | null;
+  livreur: { id: number; name: string };
+  startedBy?: { id: number; name: string } | null;
+  endedBy?: { id: number; name: string } | null;
+  note?: string | null;
+};
+
+export const useSoftSleepDeliveryAttempts = (orderId: number | null) => {
+  return useQuery({
+    queryKey: ['softsleep-delivery', 'attempts', orderId],
+    enabled: orderId != null && orderId > 0,
+    queryFn: async () => {
+      // Prefer order-scoped endpoint (any role with order access); SoftSleep board uses same data.
+      try {
+        const { data } = await api.get(`/orders/${orderId}/delivery-attempts`);
+        return data as { orderId: number; attempts: DeliveryAttemptRow[] };
+      } catch {
+        const { data } = await api.get(`/softsleep-delivery/${orderId}/attempts`);
+        return data as { orderId: number; attempts: DeliveryAttemptRow[] };
+      }
     },
   });
 };

@@ -5,6 +5,7 @@ const LIVREUR_ALLOWED_PATHS = ['/livreur/orders', '/livreur/stats'];
 const SUIVI_ALLOWED_PATHS = [
   '/orders-management',
   '/amana-management',
+  '/softsleep-delivery',
   '/products',
   '/delivery',
   '/quick-edit',

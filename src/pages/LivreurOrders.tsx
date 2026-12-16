@@ -49,9 +49,11 @@ const LivreurOrders = () => {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState("");
+  const [listTab, setListTab] = useState<"available" | "route" | "all">("route");
   const [statusFilter, setStatusFilter] = useState("all");
   const [cityFilter, setCityFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [takingOrderId, setTakingOrderId] = useState<number | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [deliveringOrderId, setDeliveringOrderId] = useState<number | null>(null);
@@ -91,16 +93,21 @@ const LivreurOrders = () => {
     return Array.from(cities).sort((a, b) => a.localeCompare(b, "fr"));
   }, [deliveryServices, assignedServiceIds]);
 
-  const filters = useMemo(
-    () => ({
+  const filters = useMemo(() => {
+    const base: Record<string, unknown> = {
       page: currentPage,
       limit: 15,
-      status: statusFilter,
       search: debouncedSearch,
       ...(cityFilter !== "all" ? { city: cityFilter } : {}),
-    }),
-    [currentPage, statusFilter, debouncedSearch, cityFilter]
-  );
+    };
+    if (listTab === "available") {
+      return { ...base, statuses: "PENDING,REPORTED" };
+    }
+    if (listTab === "route") {
+      return { ...base, status: "EXPEDIE" };
+    }
+    return { ...base, status: statusFilter };
+  }, [currentPage, listTab, statusFilter, debouncedSearch, cityFilter]);
 
   const { data, isLoading, error, refetch, isRefetching } = usePaginatedOrders(filters);
   const orders = data?.data ?? [];
@@ -123,7 +130,7 @@ const LivreurOrders = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, cityFilter]);
+  }, [debouncedSearch, statusFilter, cityFilter, listTab]);
 
   const handleOpenOrder = useCallback((order: any) => {
     setSelectedOrder(order);
@@ -137,6 +144,22 @@ const LivreurOrders = () => {
   const handleMarkDelivered = useCallback((order: any) => {
     setConfirmDeliverOrder(order);
   }, []);
+
+  const handleTakeOrder = useCallback(
+    async (order: any) => {
+      setTakingOrderId(order.id);
+      try {
+        await updateOrderStatus.mutateAsync({ id: order.id, status: "EXPEDIE" });
+        toast.success(`Commande #${order.id} prise — Expédié`);
+        refetch();
+      } catch (err: any) {
+        toast.error(err.response?.data?.error || "Impossible de prendre la commande");
+      } finally {
+        setTakingOrderId(null);
+      }
+    },
+    [updateOrderStatus, refetch]
+  );
 
   const confirmDeliver = async () => {
     if (!confirmDeliverOrder) return;
@@ -262,20 +285,51 @@ const LivreurOrders = () => {
             />
           </div>
 
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: "available" as const, label: "Disponibles" },
+                { id: "route" as const, label: "Ma tournée" },
+                { id: "all" as const, label: "Tous" },
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab.id}
+                type="button"
+                variant={listTab === tab.id ? "default" : "outline"}
+                className={
+                  listTab === tab.id
+                    ? "h-10 bg-indigo-600 text-xs hover:bg-indigo-700"
+                    : "h-10 text-xs"
+                }
+                onClick={() => setListTab(tab.id)}
+              >
+                {tab.label}
+              </Button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-11 text-sm">
-                <SelectValue placeholder="Statut" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Tous statuts</SelectItem>
-                <SelectItem value="PENDING">En attente</SelectItem>
-                <SelectItem value="REPORTED">Reporté</SelectItem>
-                <SelectItem value="IN_PROCESS">En cours</SelectItem>
-                <SelectItem value="DELIVERED">Livré</SelectItem>
-                <SelectItem value="RETURNED">Retourné</SelectItem>
-              </SelectContent>
-            </Select>
+            {listTab === "all" ? (
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="h-11 text-sm">
+                  <SelectValue placeholder="Statut" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous statuts</SelectItem>
+                  <SelectItem value="PENDING">En attente</SelectItem>
+                  <SelectItem value="REPORTED">Reporté</SelectItem>
+                  <SelectItem value="EXPEDIE">Expédié</SelectItem>
+                  <SelectItem value="IN_PROCESS">En cours</SelectItem>
+                  <SelectItem value="DELIVERED">Livré</SelectItem>
+                  <SelectItem value="RETURNED">Retourné</SelectItem>
+                </SelectContent>
+              </Select>
+            ) : (
+              <div className="flex h-11 items-center rounded-md border border-slate-200 px-3 text-xs text-muted-foreground">
+                {listTab === "available" ? "À prendre" : "En route"}
+              </div>
+            )}
 
             <Select value={cityFilter} onValueChange={setCityFilter}>
               <SelectTrigger className="h-11 text-sm">
@@ -335,6 +389,8 @@ const LivreurOrders = () => {
                 onOpen={handleOpenOrder}
                 onCall={handleCall}
                 onMarkDelivered={handleMarkDelivered}
+                onTakeOrder={handleTakeOrder}
+                isTaking={takingOrderId === order.id}
                 isMarkingDelivered={deliveringOrderId === order.id}
               />
             ))}
@@ -377,10 +433,12 @@ const LivreurOrders = () => {
         onOpenGuarantee={setGuaranteeOrder}
         onOpenTracking={setBarcodeValue}
         onMarkDelivered={handleMarkDelivered}
+        onTakeOrder={handleTakeOrder}
         onReport={openReportForm}
         onUnreport={handleUnreport}
         onSaveNote={handleSaveNote}
         isMarkingDelivered={selectedOrder ? deliveringOrderId === selectedOrder.id : false}
+        isTaking={selectedOrder ? takingOrderId === selectedOrder.id : false}
         isTogglingReported={selectedOrder ? reportingOrderId === selectedOrder.id : false}
         isSavingNote={selectedOrder ? savingNoteOrderId === selectedOrder.id : false}
       />

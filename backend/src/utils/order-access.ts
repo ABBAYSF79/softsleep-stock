@@ -1,4 +1,5 @@
 import { OrderStatus, PrismaClient, User, UserRole } from '@prisma/client';
+import { isOpenOrderStatus } from './order-status';
 
 const prisma = new PrismaClient();
 
@@ -27,10 +28,16 @@ export async function buildOrderAccessWhere(user: User): Promise<Record<string, 
     if (deliveryServiceIds.length === 0) {
       return { deliveryServiceId: { in: [] } };
     }
-    // DELIVERED orders are private to the livreur credited with the delivery.
+
+    // SoftSleep: EXPEDIE only if assigned to this livreur; DELIVERED only if credited.
+    // Open SoftSleep pool + other non-EXPEDIE/non-DELIVERED orders on their service stay visible.
     return {
       deliveryServiceId: { in: deliveryServiceIds },
-      OR: [{ status: { not: OrderStatus.DELIVERED } }, { deliveredByUserId: user.id }],
+      OR: [
+        { status: { notIn: [OrderStatus.DELIVERED, OrderStatus.EXPEDIE] } },
+        { status: OrderStatus.EXPEDIE, assignedLivreurId: user.id },
+        { status: OrderStatus.DELIVERED, deliveredByUserId: user.id },
+      ],
     };
   }
 
@@ -52,6 +59,7 @@ export function assertCanAccessOrder(
     userId: number;
     status?: OrderStatus;
     deliveredByUserId?: number | null;
+    assignedLivreurId?: number | null;
   },
   deliveryServiceIds: number[]
 ): void {
@@ -70,9 +78,15 @@ export function assertCanAccessOrder(
     if (!order.deliveryServiceId || !deliveryServiceIds.includes(order.deliveryServiceId)) {
       throw new OrderAccessError('You do not have access to this order');
     }
+
+    if (order.status === OrderStatus.EXPEDIE && order.assignedLivreurId !== user.id) {
+      throw new OrderAccessError('This order is assigned to another livreur');
+    }
+
     if (order.status === OrderStatus.DELIVERED && order.deliveredByUserId !== user.id) {
       throw new OrderAccessError('This order was delivered by another livreur');
     }
+
     return;
   }
 
@@ -89,26 +103,29 @@ export function assertCanAccessOrder(
   throw new OrderAccessError('You do not have access to this order');
 }
 
-const isOpen = (status: OrderStatus) =>
-  status === OrderStatus.PENDING || status === OrderStatus.REPORTED;
-
 export function assertLivreurStatusTransition(oldStatus: OrderStatus, newStatus: OrderStatus): void {
   const allowed =
-    (isOpen(oldStatus) && newStatus === OrderStatus.DELIVERED) ||
+    (isOpenOrderStatus(oldStatus) && newStatus === OrderStatus.EXPEDIE) ||
+    (oldStatus === OrderStatus.EXPEDIE && newStatus === OrderStatus.DELIVERED) ||
+    (isOpenOrderStatus(oldStatus) && newStatus === OrderStatus.DELIVERED) ||
     (oldStatus === OrderStatus.PENDING && newStatus === OrderStatus.REPORTED) ||
     (oldStatus === OrderStatus.REPORTED && newStatus === OrderStatus.PENDING);
 
   if (allowed) return;
 
   throw new OrderAccessError(
-    'Livreur can only change PENDING/REPORTED→DELIVERED or switch between PENDING and REPORTED'
+    'Livreur can take SoftSleep orders (→EXPEDIE), mark assigned EXPEDIE→DELIVERED, deliver open orders, or switch PENDING↔REPORTED'
   );
 }
 
 export function assertSuiviStatusTransition(oldStatus: OrderStatus, newStatus: OrderStatus): void {
+  if (newStatus === OrderStatus.EXPEDIE) {
+    throw new OrderAccessError('Suivi cannot set status to EXPEDIE');
+  }
+
   const allowed =
-    (isOpen(oldStatus) && newStatus === OrderStatus.IN_PROCESS) ||
-    (isOpen(oldStatus) && newStatus === OrderStatus.DELIVERED) ||
+    (isOpenOrderStatus(oldStatus) && newStatus === OrderStatus.IN_PROCESS) ||
+    (isOpenOrderStatus(oldStatus) && newStatus === OrderStatus.DELIVERED) ||
     (oldStatus === OrderStatus.PENDING && newStatus === OrderStatus.REPORTED) ||
     (oldStatus === OrderStatus.REPORTED && newStatus === OrderStatus.PENDING) ||
     (oldStatus === OrderStatus.IN_PROCESS && newStatus === OrderStatus.DELIVERED) ||

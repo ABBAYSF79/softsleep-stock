@@ -545,6 +545,7 @@ const AdvancedEdit = () => {
                       <SelectItem value="PENDING">PENDING</SelectItem>
                       <SelectItem value="REPORTED">REPORTÉ</SelectItem>
                       <SelectItem value="IN_PROCESS">IN PROCESS</SelectItem>
+                      <SelectItem value="EXPEDIE">EXPÉDIÉ</SelectItem>
                       <SelectItem value="DELIVERED">DELIVERED</SelectItem>
                       <SelectItem value="RETURNED">RETURNED</SelectItem>
                     </SelectContent>

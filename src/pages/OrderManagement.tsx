@@ -269,12 +269,18 @@ const OrderManagement = () => {
       trackingCode?: string;
       reportedUntil?: string;
       reportReason?: string;
+      assignedLivreurId?: number;
+      restoreReason?: string;
     }) => {
       await updateOrderStatus.mutateAsync(args);
       toast.success(
         args.reportedUntil
           ? `Order #${args.id} reportée au ${formatReportDate(`${args.reportedUntil}T12:00:00Z`)}`
-          : `Order #${args.id} → ${args.status}`
+          : args.status === "EXPEDIE"
+            ? `Order #${args.id} → Expédié`
+            : args.restoreReason
+              ? `Order #${args.id} remise en Pending`
+              : `Order #${args.id} → ${args.status}`
       );
       refetch();
     },
@@ -971,6 +977,8 @@ type OrderRowProps = {
     trackingCode?: string;
     reportedUntil?: string;
     reportReason?: string;
+    assignedLivreurId?: number;
+    restoreReason?: string;
   }) => void | Promise<void>;
 };
 
@@ -1062,9 +1070,9 @@ const OrderMobileCard = memo(function OrderMobileCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-between gap-3">
+      <div className="mt-3 flex items-start justify-between gap-3">
         <span className="text-xs text-muted-foreground">Status</span>
-        <div className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+        <div className="min-w-0" onClick={(e) => e.stopPropagation()}>
           <OrderQuickStatusControl
             order={order}
             isAdmin={isAdmin}
@@ -1076,11 +1084,10 @@ const OrderMobileCard = memo(function OrderMobileCard({
           />
         </div>
       </div>
-      <ReportedUntilChip order={order} showReason className="mt-1.5 text-right" />
+      <ReportedUntilChip order={order} showReason className="mt-1 text-right" />
       {order.status === "DELIVERED" && order.deliveredBy?.name && (
-        <p className="mt-1 text-right text-[11px] text-emerald-700">
-          Livré par {order.deliveredBy.name}
-          {order.deliveredAt ? ` · ${format(new Date(order.deliveredAt), "dd/MM HH:mm")}` : ""}
+        <p className="mt-0.5 truncate text-right text-[10px] text-emerald-700">
+          par {order.deliveredBy.name}
         </p>
       )}
 
@@ -1351,8 +1358,8 @@ const OrderRow = memo(function OrderRow({
           )}
         </div>
       </TableCell>
-      <TableCell className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
-        <div className="space-y-1 whitespace-nowrap">
+      <TableCell className="px-3 py-2.5 align-top" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-col items-start gap-0.5">
           <OrderQuickStatusControl
             order={order}
             isAdmin={isAdmin}
@@ -1363,24 +1370,23 @@ const OrderRow = memo(function OrderRow({
             onConfirmStatus={onQuickStatusChange}
           />
           <ReportedUntilChip order={order} />
-          {(order.inProcessAt || order.deliveredAt) && (
-            <div className="space-y-0.5 text-[10px] leading-tight text-muted-foreground">
-              {order.inProcessAt && (
-                <div title="In process at">
-                  IP {format(new Date(order.inProcessAt), "dd/MM HH:mm")}
-                </div>
-              )}
-              {order.deliveredAt && (
-                <div title="Delivered at">
-                  DL {format(new Date(order.deliveredAt), "dd/MM HH:mm")}
-                </div>
-              )}
-              {order.status === "DELIVERED" && order.deliveredBy?.name && (
-                <div title="Livré par" className="max-w-[140px] truncate font-medium text-emerald-700">
-                  par {order.deliveredBy.name}
-                </div>
-              )}
-            </div>
+          {order.status === "IN_PROCESS" && order.inProcessAt && (
+            <span className="text-[10px] leading-tight text-muted-foreground" title="In process at">
+              IP {format(new Date(order.inProcessAt), "dd/MM HH:mm")}
+            </span>
+          )}
+          {order.status === "EXPEDIE" && order.expedieAt && (
+            <span className="text-[10px] leading-tight text-muted-foreground" title="Expédié at">
+              {format(new Date(order.expedieAt), "dd/MM HH:mm")}
+            </span>
+          )}
+          {order.status === "DELIVERED" && (
+            <span className="max-w-[140px] truncate text-[10px] leading-tight text-emerald-700">
+              {order.deliveredBy?.name ? `par ${order.deliveredBy.name}` : null}
+              {order.deliveredAt
+                ? ` · ${format(new Date(order.deliveredAt), "dd/MM HH:mm")}`
+                : null}
+            </span>
           )}
         </div>
       </TableCell>

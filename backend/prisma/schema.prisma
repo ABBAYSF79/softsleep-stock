@@ -48,6 +48,7 @@ model User {
   orders         Order[]
   enteredOrders  Order[]        @relation("OrderEnteredBy")
   deliveredOrders Order[]       @relation("OrderDeliveredBy")
+  assignedOrders  Order[]       @relation("OrderAssignedLivreur")
   stockHistories StockHistory[]
   pillowStockHistories PillowStockHistory[]
   pillowOrders   PillowOrder[]
@@ -65,6 +66,9 @@ model User {
   reservationsCreated Reservation[] @relation("ReservationCreatedBy")
   orderFollowUps      OrderFollowUp[]
   amanaParcelTrackingHistory AmanaParcelTrackingHistory[] @relation("AmanaParcelTrackingChangedBy")
+  deliveryAttemptsAsLivreur DeliveryAttempt[] @relation("DeliveryAttemptLivreur")
+  deliveryAttemptsStarted   DeliveryAttempt[] @relation("DeliveryAttemptStartedBy")
+  deliveryAttemptsEnded     DeliveryAttempt[] @relation("DeliveryAttemptEndedBy")
 
   @@index([linkedSalesUserId])
 }
@@ -116,6 +120,10 @@ model Order {
   deliveredAt       DateTime?
   /// Livreur credited with the delivery. Cleared when the order leaves DELIVERED or its delivery service changes.
   deliveredByUserId Int?
+  /// SoftSleep: livreur currently holding the order on route (status EXPEDIE). Cleared on deliver/restore.
+  assignedLivreurId Int?
+  /// SoftSleep: last time the order entered EXPEDIE
+  expedieAt         DateTime?
   /// Date the customer postponed delivery to (set while status = REPORTED)
   reportedUntil     DateTime?
   reportReason      String?          @db.Text
@@ -133,11 +141,13 @@ model Order {
   user              User             @relation(fields: [userId], references: [id])
   enteredBy         User?            @relation("OrderEnteredBy", fields: [enteredByUserId], references: [id])
   deliveredBy       User?            @relation("OrderDeliveredBy", fields: [deliveredByUserId], references: [id], onDelete: SetNull)
+  assignedLivreur   User?            @relation("OrderAssignedLivreur", fields: [assignedLivreurId], references: [id], onDelete: SetNull)
   location          Location?        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   orderItems        OrderItem[]
   pillowItems       OrderPillowItem[]
   reservations      Reservation[]
   followUps         OrderFollowUp[]
+  deliveryAttempts  DeliveryAttempt[]
   amanaParcelTracking AmanaParcelTracking?
   confirmationUserId Int?
   confirmationUser   ConfirmationUser? @relation(fields: [confirmationUserId], references: [id])
@@ -149,6 +159,8 @@ model Order {
   @@index([inProcessAt])
   @@index([deliveredAt])
   @@index([deliveredByUserId, deliveredAt])
+  @@index([assignedLivreurId, status])
+  @@index([expedieAt])
   @@index([status, reportedUntil])
 }
 
@@ -294,15 +306,19 @@ model OrderFollowUp {
 }
 
 model DeliveryService {
-  id        Int      @id @default(autoincrement())
-  name      String
-  active    Boolean  @default(true)
-  cities    String   @db.Text
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  orders    Order[]
-  pillowOrders PillowOrder[]
-  users     UserDeliveryService[]
+  id              Int                     @id @default(autoincrement())
+  name            String
+  active          Boolean                 @default(true)
+  cities          String                  @db.Text
+  /// AMANA | SOFTSLEEP | OTHER — drives SoftSleep EXPEDIE vs Amana IN_PROCESS flows
+  fulfillmentMode DeliveryFulfillmentMode @default(OTHER)
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  orders          Order[]
+  pillowOrders    PillowOrder[]
+  users           UserDeliveryService[]
+
+  @@index([fulfillmentMode])
 }
 
 model UserDeliveryService {
@@ -439,6 +455,46 @@ enum OrderStatus {
   RETURNED
   /// Postponed by the customer — behaves like PENDING (stock not deducted yet)
   REPORTED
+  /// SoftSleep delivery: order on route with an assigned livreur
+  EXPEDIE
+}
+
+enum DeliveryFulfillmentMode {
+  AMANA
+  SOFTSLEEP
+  OTHER
+}
+
+enum DeliveryAttemptResult {
+  IN_PROGRESS
+  DELIVERED
+  RETURNED_TO_PENDING
+}
+
+/// SoftSleep delivery tentatives (assign / take / fail / deliver).
+model DeliveryAttempt {
+  id              Int                   @id @default(autoincrement())
+  orderId         Int
+  livreurUserId   Int
+  attemptNumber   Int
+  startedAt       DateTime              @default(now())
+  endedAt         DateTime?
+  result          DeliveryAttemptResult @default(IN_PROGRESS)
+  startedByUserId Int?
+  endedByUserId   Int?
+  note            String?               @db.Text
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  livreur   User  @relation("DeliveryAttemptLivreur", fields: [livreurUserId], references: [id])
+  startedBy User? @relation("DeliveryAttemptStartedBy", fields: [startedByUserId], references: [id], onDelete: SetNull)
+  endedBy   User? @relation("DeliveryAttemptEndedBy", fields: [endedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([orderId, attemptNumber])
+  @@index([orderId, startedAt])
+  @@index([livreurUserId])
+  @@index([result])
 }
 
 /// Manual Amana Management parcel statuses (independent of Order.status / BAM scrape codes).

@@ -1,6 +1,6 @@
 // backend/src/routes/delivery.ts
 import express from 'express';
-import { PrismaClient, UserRole } from '@prisma/client';
+import { DeliveryFulfillmentMode, PrismaClient, UserRole } from '@prisma/client';
 import { authMiddleware } from '../middleware/auth';
 import {
   assertSuiviDeliveryServiceAccess,
@@ -12,8 +12,22 @@ import { getServiceLivreurs } from '../utils/order-delivered-by';
 const router = express.Router();
 const prisma = new PrismaClient();
 
+const FULFILLMENT_MODES: DeliveryFulfillmentMode[] = [
+  DeliveryFulfillmentMode.AMANA,
+  DeliveryFulfillmentMode.SOFTSLEEP,
+  DeliveryFulfillmentMode.OTHER,
+];
+
 function parseCities(cities: string) {
   return typeof cities === 'string' ? JSON.parse(cities) : cities;
+}
+
+function parseFulfillmentMode(raw: unknown): DeliveryFulfillmentMode | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const value = String(raw).trim().toUpperCase();
+  return FULFILLMENT_MODES.includes(value as DeliveryFulfillmentMode)
+    ? (value as DeliveryFulfillmentMode)
+    : null;
 }
 
 // Get delivery services (all for admin, assigned only for suivi)
@@ -99,7 +113,7 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Admin access required' });
     }
 
-    const { name, active, cities } = req.body;
+    const { name, active, cities, fulfillmentMode: rawMode } = req.body;
 
     if (!name) {
       return res.status(400).json({ error: 'Service name is required' });
@@ -109,11 +123,20 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'At least one city is required' });
     }
 
+    const fulfillmentMode =
+      rawMode === undefined || rawMode === null || rawMode === ''
+        ? DeliveryFulfillmentMode.OTHER
+        : parseFulfillmentMode(rawMode);
+    if (!fulfillmentMode) {
+      return res.status(400).json({ error: 'Invalid fulfillmentMode (AMANA | SOFTSLEEP | OTHER)' });
+    }
+
     const service = await prisma.deliveryService.create({
       data: {
         name,
         active: active ?? true,
         cities: JSON.stringify(cities),
+        fulfillmentMode,
       },
     });
 
@@ -161,7 +184,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Delivery service not found' });
     }
 
-    const { name, active, cities } = req.body;
+    const { name, active, cities, fulfillmentMode: rawMode } = req.body;
 
     if (!cities || !Array.isArray(cities) || cities.length === 0) {
       return res.status(400).json({ error: 'At least one city is required' });
@@ -180,12 +203,22 @@ router.put('/:id', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Service name is required' });
     }
 
+    let fulfillmentMode = existing.fulfillmentMode;
+    if (isAdmin && rawMode !== undefined) {
+      const parsed = parseFulfillmentMode(rawMode);
+      if (!parsed) {
+        return res.status(400).json({ error: 'Invalid fulfillmentMode (AMANA | SOFTSLEEP | OTHER)' });
+      }
+      fulfillmentMode = parsed;
+    }
+
     const service = await prisma.deliveryService.update({
       where: { id: serviceId },
       data: {
         name: isAdmin ? name : existing.name,
         active: isAdmin ? active : existing.active,
         cities: JSON.stringify(uniqueCities),
+        fulfillmentMode,
       },
     });
 

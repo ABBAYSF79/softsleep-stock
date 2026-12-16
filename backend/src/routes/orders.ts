@@ -40,6 +40,16 @@ import {
   parseDeliveredByUserId,
   resolveDeliveredByOnDeliver,
 } from '../utils/order-delivered-by';
+import {
+  assertSoftSleepLivreurForOrder,
+  closeInProgressAttempt,
+  createInProgressAttempt,
+  loadLastReturnedAttemptMap,
+  parseAssignedLivreurId,
+  softSleepErrorToHttp,
+  withLastReturnedAttempt,
+} from '../utils/softsleep-delivery';
+import { DeliveryAttemptResult, DeliveryFulfillmentMode } from '@prisma/client';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -71,13 +81,16 @@ function parsePositiveInt(value: string | undefined): number | null {
 function orderStatusTimestampPatch(
   previousStatus: OrderStatus | string,
   nextStatus: OrderStatus | string | undefined | null,
-  current: { inProcessAt?: Date | null; deliveredAt?: Date | null }
-): { inProcessAt?: Date; deliveredAt?: Date } {
+  current: { inProcessAt?: Date | null; deliveredAt?: Date | null; expedieAt?: Date | null }
+): { inProcessAt?: Date; deliveredAt?: Date; expedieAt?: Date } {
   if (!nextStatus || nextStatus === previousStatus) return {};
   const now = new Date();
-  const patch: { inProcessAt?: Date; deliveredAt?: Date } = {};
+  const patch: { inProcessAt?: Date; deliveredAt?: Date; expedieAt?: Date } = {};
   if (nextStatus === OrderStatus.IN_PROCESS && !current.inProcessAt) {
     patch.inProcessAt = now;
+  }
+  if (nextStatus === OrderStatus.EXPEDIE) {
+    patch.expedieAt = now;
   }
   if (nextStatus === OrderStatus.DELIVERED) {
     patch.deliveredAt = now;
@@ -336,6 +349,65 @@ router.get('/livreur-stats', authMiddleware, async (req, res) => {
   }
 });
 
+/** SoftSleep livreur workload: how many EXPEDIE orders each livreur currently holds. */
+router.get('/livreur-workload', authMiddleware, async (req, res) => {
+  try {
+    const role = req.user!.role;
+    if (role !== UserRole.ADMIN && role !== UserRole.SUIVI) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    const deliveryServiceId = parsePositiveInt(firstQueryString(req.query.deliveryServiceId));
+
+    const livreurWhere: Prisma.UserWhereInput = {
+      role: UserRole.LIVREUR,
+      active: true,
+      deliveryServices: {
+        some: {
+          deliveryService: {
+            fulfillmentMode: DeliveryFulfillmentMode.SOFTSLEEP,
+            ...(deliveryServiceId ? { id: deliveryServiceId } : { active: true }),
+          },
+        },
+      },
+    };
+
+    const livreurs = await prisma.user.findMany({
+      where: livreurWhere,
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+
+    const counts = await prisma.order.groupBy({
+      by: ['assignedLivreurId'],
+      where: {
+        status: OrderStatus.EXPEDIE,
+        assignedLivreurId: { in: livreurs.map((l) => l.id) },
+        ...(deliveryServiceId ? { deliveryServiceId } : {}),
+        deliveryService: { fulfillmentMode: DeliveryFulfillmentMode.SOFTSLEEP },
+      },
+      _count: { id: true },
+    });
+
+    const countMap = new Map(
+      counts
+        .filter((c) => c.assignedLivreurId != null)
+        .map((c) => [c.assignedLivreurId as number, c._count.id])
+    );
+
+    res.json(
+      livreurs.map((l) => ({
+        livreurId: l.id,
+        name: l.name,
+        expedieCount: countMap.get(l.id) ?? 0,
+      }))
+    );
+  } catch (error) {
+    console.error('Error fetching livreur workload:', error);
+    res.status(500).json({ error: 'Failed to fetch livreur workload' });
+  }
+});
+
 // Get all orders
 router.get('/', authMiddleware, async (req, res) => {
   try {
@@ -539,11 +611,13 @@ router.get('/', authMiddleware, async (req, res) => {
           }
         },
         deliveredBy: { select: { id: true, name: true } },
+        assignedLivreur: { select: { id: true, name: true } },
         deliveryService: {
           select: {
             id: true,
             name: true,
-            cities: true
+            cities: true,
+            fulfillmentMode: true,
           }
         },
         orderItems: {
@@ -582,6 +656,11 @@ router.get('/', authMiddleware, async (req, res) => {
         createdAt: 'desc'
       }
     });
+
+    const returnedHints = await loadLastReturnedAttemptMap(
+      prisma,
+      orders.map((o) => o.id)
+    );
     
     // Parse cities from JSON string and format the response
     const formattedOrders = orders.map(order => {
@@ -603,30 +682,33 @@ router.get('/', authMiddleware, async (req, res) => {
         }
       }
 
-      return {
-        ...order,
-        salesman: order.user,
-        deliveryService,
-        cities: order.city ? [order.city] : [],
-        // Format order items
-        items: order.orderItems.map(item => ({
-          id: item.id,
-          productId: item.variant.productId,
-          variantId: item.variantId,
-          product: item.variant.product,
-          variant: item.variant,
-          price: item.price,
-          quantity: item.quantity
-        })),
-        pillowItems: order.pillowItems.map((pi: any) => ({
-          id: pi.id,
-          pillowId: pi.pillowId,
-          pillowName: pi.pillow?.name,
-          quantity: pi.quantity,
-          price: pi.price
-        })),
-        confirmationUser: order.confirmationUser
-      };
+      return withLastReturnedAttempt(
+        {
+          ...order,
+          salesman: order.user,
+          deliveryService,
+          cities: order.city ? [order.city] : [],
+          // Format order items
+          items: order.orderItems.map(item => ({
+            id: item.id,
+            productId: item.variant.productId,
+            variantId: item.variantId,
+            product: item.variant.product,
+            variant: item.variant,
+            price: item.price,
+            quantity: item.quantity
+          })),
+          pillowItems: order.pillowItems.map((pi: any) => ({
+            id: pi.id,
+            pillowId: pi.pillowId,
+            pillowName: pi.pillow?.name,
+            quantity: pi.quantity,
+            price: pi.price
+          })),
+          confirmationUser: order.confirmationUser
+        },
+        returnedHints.get(order.id)
+      );
     });
     
     // Return paginated response if page is provided
@@ -1184,6 +1266,8 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
       reportedUntil,
       reportReason,
       deliveredByUserId: rawDeliveredByUserId,
+      assignedLivreurId: rawAssignedLivreurId,
+      restoreReason: rawRestoreReason,
     } = req.body;
     
     console.log(`Updating order ${id} to status ${newStatus}`);
@@ -1313,6 +1397,84 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
         error: `Cannot set RETURNED from ${oldStatus} — stock was never reserved`,
       });
     }
+
+    // SoftSleep EXPEDIE permission gates
+    let resolvedAssignedLivreurId: number | null = null;
+    let softSleepAction: 'DISPATCH' | 'TAKE' | 'DELIVER' | 'RESTORE' | null = null;
+
+    if (newStatus && newStatus !== oldStatus) {
+      if (newStatus === OrderStatus.EXPEDIE) {
+        if (req.user!.role === UserRole.SUIVI || req.user!.role === UserRole.SALES) {
+          return res.status(403).json({ error: 'Only Admin or Livreur can set status to EXPEDIE' });
+        }
+        if (!isOpenOrderStatus(oldStatus) && oldStatus !== OrderStatus.RETURNED) {
+          return res.status(400).json({ error: 'Can only Expédier from PENDING, REPORTED, or RETURNED' });
+        }
+
+        try {
+          if (isLivreur) {
+            softSleepAction = 'TAKE';
+            resolvedAssignedLivreurId = req.user!.id;
+          } else if (req.user!.role === UserRole.ADMIN) {
+            softSleepAction = 'DISPATCH';
+            resolvedAssignedLivreurId = parseAssignedLivreurId(rawAssignedLivreurId);
+            if (!resolvedAssignedLivreurId) {
+              return res.status(400).json({
+                error: 'assignedLivreurId is required to Expédier',
+                code: 'ASSIGNED_LIVREUR_REQUIRED',
+              });
+            }
+          } else {
+            return res.status(403).json({ error: 'Not allowed to set EXPEDIE' });
+          }
+          if (!resolvedAssignedLivreurId) {
+            return res.status(400).json({
+              error: 'assignedLivreurId is required to Expédier',
+              code: 'ASSIGNED_LIVREUR_REQUIRED',
+            });
+          }
+          await assertSoftSleepLivreurForOrder(prisma, currentOrder, resolvedAssignedLivreurId);
+        } catch (error) {
+          const mapped = softSleepErrorToHttp(error);
+          if (mapped) return res.status(mapped.status).json(mapped.body);
+          throw error;
+        }
+      }
+
+      if (oldStatus === OrderStatus.EXPEDIE && newStatus === OrderStatus.PENDING) {
+        if (req.user!.role !== UserRole.ADMIN) {
+          return res.status(403).json({ error: 'Only Admin can restore Expédié orders to Pending' });
+        }
+        softSleepAction = 'RESTORE';
+        const motif =
+          typeof rawRestoreReason === 'string' ? rawRestoreReason.trim() : '';
+        if (!motif) {
+          return res.status(400).json({
+            error: 'Le motif est obligatoire pour remettre une commande Expédié en Pending',
+            code: 'RESTORE_REASON_REQUIRED',
+          });
+        }
+        if (motif.length > 1000) {
+          return res.status(400).json({
+            error: 'Le motif est trop long (max 1000 caractères)',
+            code: 'RESTORE_REASON_TOO_LONG',
+          });
+        }
+      }
+
+      if (oldStatus === OrderStatus.EXPEDIE && newStatus === OrderStatus.DELIVERED) {
+        softSleepAction = 'DELIVER';
+        if (isLivreur && currentOrder.assignedLivreurId !== req.user!.id) {
+          return res.status(403).json({ error: 'You can only deliver orders assigned to you' });
+        }
+      }
+
+      if (oldStatus === OrderStatus.EXPEDIE && newStatus !== OrderStatus.PENDING && newStatus !== OrderStatus.DELIVERED) {
+        return res.status(400).json({
+          error: 'From EXPEDIE, only DELIVERED or PENDING (admin restore) are allowed',
+        });
+      }
+    }
     
     console.log(`Current status: ${oldStatus}, New status: ${newStatus}`);
     
@@ -1327,17 +1489,40 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
     }
 
     let deliveredByPatch: { deliveredByUserId?: number | null } = {};
+    let assignmentPatch: { assignedLivreurId?: number | null } = {};
+
     if (!statusUnchanged) {
+      if (newStatus === OrderStatus.EXPEDIE && resolvedAssignedLivreurId) {
+        assignmentPatch = { assignedLivreurId: resolvedAssignedLivreurId };
+      } else if (oldStatus === OrderStatus.EXPEDIE && (newStatus === OrderStatus.PENDING || newStatus === OrderStatus.DELIVERED)) {
+        assignmentPatch = { assignedLivreurId: null };
+      }
+
       if (newStatus === OrderStatus.DELIVERED) {
         try {
-          deliveredByPatch = {
-            deliveredByUserId: await resolveDeliveredByOnDeliver(
-              prisma,
-              req.user!,
-              currentOrder.deliveryServiceId,
-              parseDeliveredByUserId(rawDeliveredByUserId)
-            ),
-          };
+          if (oldStatus === OrderStatus.EXPEDIE && currentOrder.assignedLivreurId) {
+            // SoftSleep: credit the livreur who had the order on route (admin may override).
+            const override = parseDeliveredByUserId(rawDeliveredByUserId);
+            deliveredByPatch = {
+              deliveredByUserId: override ?? currentOrder.assignedLivreurId,
+            };
+            if (deliveredByPatch.deliveredByUserId) {
+              await assertValidDeliveredByChoice(
+                prisma,
+                currentOrder.deliveryServiceId,
+                deliveredByPatch.deliveredByUserId
+              );
+            }
+          } else {
+            deliveredByPatch = {
+              deliveredByUserId: await resolveDeliveredByOnDeliver(
+                prisma,
+                req.user!,
+                currentOrder.deliveryServiceId,
+                parseDeliveredByUserId(rawDeliveredByUserId)
+              ),
+            };
+          }
         } catch (error) {
           const mapped = deliveredByErrorToHttp(error);
           if (mapped) return res.status(mapped.status).json(mapped.body);
@@ -1356,6 +1541,7 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
         where: statusUnchanged ? { id: parseInt(id) } : { id: parseInt(id), status: oldStatus },
         data: { 
           ...deliveredByPatch,
+          ...assignmentPatch,
           ...(newStatus && { status: newStatus }),
           ...(livreurNoteInput !== undefined && isLivreur ? { livreurNote: livreurNoteInput } : {}),
           ...(note !== undefined && !isLivreur ? { note } : {}),
@@ -1380,6 +1566,7 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
             }
           },
           deliveredBy: { select: { id: true, name: true } },
+          assignedLivreur: { select: { id: true, name: true } },
         }
       });
 
@@ -1540,7 +1727,10 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
               'ADJUSTMENT'
             );
           }
-        } else if (oldStatus === 'RETURNED' && (newStatus === 'IN_PROCESS' || newStatus === 'DELIVERED')) {
+        } else if (
+          oldStatus === 'RETURNED' &&
+          (newStatus === 'IN_PROCESS' || newStatus === 'EXPEDIE' || newStatus === 'DELIVERED')
+        ) {
           // Decrease stock again if order is reprocessed after return
           for (const item of order.orderItems) {
             const previousStock = item.variant.stock;
@@ -1595,7 +1785,74 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
         });
       }
 
+      // SoftSleep delivery attempts (independent of Amana parcel tracking).
+      // Also write OrderFollowUp so history is visible in Order Management Suivi.
+      if (softSleepAction === 'DISPATCH' || softSleepAction === 'TAKE') {
+        if (!resolvedAssignedLivreurId) {
+          throw new Error('assignedLivreurId missing for SoftSleep dispatch');
+        }
+        await createInProgressAttempt(tx, {
+          orderId: order.id,
+          livreurUserId: resolvedAssignedLivreurId,
+          startedByUserId: req.user!.id,
+        });
+        const livreur = await tx.user.findUnique({
+          where: { id: resolvedAssignedLivreurId },
+          select: { name: true },
+        });
+        const who = livreur?.name ?? `#${resolvedAssignedLivreurId}`;
+        await tx.orderFollowUp.create({
+          data: {
+            orderId: order.id,
+            userId: req.user!.id,
+            content:
+              softSleepAction === 'TAKE'
+                ? `Expédié — prise par ${who}`
+                : `Expédié — assigné à ${who}`,
+          },
+        });
+      } else if (softSleepAction === 'DELIVER') {
+        await closeInProgressAttempt(tx, {
+          orderId: order.id,
+          endedByUserId: req.user!.id,
+          result: DeliveryAttemptResult.DELIVERED,
+        });
+        await tx.orderFollowUp.create({
+          data: {
+            orderId: order.id,
+            userId: req.user!.id,
+            content: 'Livré (SoftSleep) — tentative clôturée',
+          },
+        });
+      } else if (softSleepAction === 'RESTORE') {
+        const motif = String(rawRestoreReason ?? '').trim();
+        await closeInProgressAttempt(tx, {
+          orderId: order.id,
+          endedByUserId: req.user!.id,
+          result: DeliveryAttemptResult.RETURNED_TO_PENDING,
+          note: motif,
+        });
+        const livreurName = currentOrder.assignedLivreurId
+          ? (
+              await tx.user.findUnique({
+                where: { id: currentOrder.assignedLivreurId },
+                select: { name: true },
+              })
+            )?.name
+          : null;
+        await tx.orderFollowUp.create({
+          data: {
+            orderId: order.id,
+            userId: req.user!.id,
+            content: `Remis en Pending depuis Expédié${
+              livreurName ? ` (était chez ${livreurName})` : ''
+            } — Motif: ${motif}`,
+          },
+        });
+      }
+
       // Amana Management: idempotent parcel tracking init (does not touch stock / Order.status).
+      // SoftSleep EXPEDIE never creates Amana parcel rows.
       if (newStatus === OrderStatus.IN_PROCESS) {
         await amanaParcelTracking.ensureForOrderInTx(tx, {
           orderId: order.id,
@@ -1620,12 +1877,15 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
           newStatus,
           note,
           trackingCode,
+          softSleepAction,
           ...deliveredByPatch,
+          ...assignmentPatch,
         })
       }
     });
-    
-    res.json(updatedOrder);
+
+    const returnedHints = await loadLastReturnedAttemptMap(prisma, [updatedOrder.id]);
+    res.json(withLastReturnedAttempt(updatedOrder, returnedHints.get(updatedOrder.id)));
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       return res.status(409).json({
@@ -1634,6 +1894,8 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
       });
     }
     console.error('Error updating order:', error);
+    const softSleep = softSleepErrorToHttp(error);
+    if (softSleep) return res.status(softSleep.status).json(softSleep.body);
     const cutover = cutoverErrorToHttp(error);
     if (cutover) return res.status(cutover.status).json(cutover.body);
     if (error instanceof ReservationDomainError) {
@@ -1641,6 +1903,60 @@ router.patch('/:id/status', authMiddleware, async (req, res) => {
       return res.status(mapped.status).json(mapped.body);
     }
     res.status(400).json({ error: 'Failed to update order' });
+  }
+});
+
+/** SoftSleep delivery attempt history for an order (any role that can access the order). */
+router.get('/:id/delivery-attempts', authMiddleware, async (req, res) => {
+  try {
+    const orderId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ error: 'Invalid order id' });
+    }
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        userId: true,
+        deliveryServiceId: true,
+        status: true,
+        deliveredByUserId: true,
+        assignedLivreurId: true,
+      },
+    });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const scopedDeliveryServiceIds =
+      req.user!.role === UserRole.LIVREUR || req.user!.role === UserRole.SUIVI
+        ? await getUserDeliveryServiceIds(req.user!.id)
+        : [];
+
+    try {
+      assertCanAccessOrder(req.user!, order, scopedDeliveryServiceIds);
+    } catch (error) {
+      if (error instanceof OrderAccessError) {
+        return res.status(403).json({ error: error.message });
+      }
+      throw error;
+    }
+
+    const attempts = await prisma.deliveryAttempt.findMany({
+      where: { orderId },
+      orderBy: { attemptNumber: 'desc' },
+      include: {
+        livreur: { select: { id: true, name: true } },
+        startedBy: { select: { id: true, name: true } },
+        endedBy: { select: { id: true, name: true } },
+      },
+    });
+
+    res.json({ orderId, attempts });
+  } catch (error) {
+    console.error('Error fetching delivery attempts:', error);
+    res.status(500).json({ error: 'Failed to fetch delivery attempts' });
   }
 });
 
@@ -1996,8 +2312,8 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
       const skipLegacyAccessoryStock = inventoryMode === 'INVENTORY';
 
       // 1. Revert stock changes from old items IF they were deducted
-      // Stock is deducted if status was IN_PROCESS or DELIVERED
-      const stockWasDeducted = currentOrder.status === 'IN_PROCESS' || currentOrder.status === 'DELIVERED';
+      // Stock is deducted if status was IN_PROCESS, EXPEDIE or DELIVERED
+      const stockWasDeducted = isStockDeductedStatus(currentOrder.status);
       
       if (stockWasDeducted) {
         for (const item of currentOrder.orderItems) {
@@ -2195,7 +2511,7 @@ router.put('/:id/full', authMiddleware, async (req, res) => {
       });
 
       // 5. Apply stock deduction for NEW items IF new status implies deduction
-      const stockShouldBeDeducted = finalStatus === 'IN_PROCESS' || finalStatus === 'DELIVERED';
+      const stockShouldBeDeducted = isStockDeductedStatus(finalStatus);
 
       if (stockShouldBeDeducted) {
         for (const item of newOrderItems) {
@@ -2407,7 +2723,7 @@ router.put('/:id/quick', authMiddleware, async (req, res) => {
       const inventoryMode = await getInventoryMode(tx);
       const skipLegacyAccessoryStock = inventoryMode === 'INVENTORY';
       const stockWasDeducted =
-        currentOrder.status === 'IN_PROCESS' || currentOrder.status === 'DELIVERED';
+        isStockDeductedStatus(currentOrder.status);
 
       if (stockWasDeducted) {
         for (const item of currentOrder.orderItems) {
@@ -2542,7 +2858,7 @@ router.put('/:id/quick', authMiddleware, async (req, res) => {
       });
 
       const stockShouldBeDeducted =
-        finalStatus === 'IN_PROCESS' || finalStatus === 'DELIVERED';
+        isStockDeductedStatus(finalStatus);
 
       if (stockShouldBeDeducted) {
         for (const item of newOrderItems) {
@@ -2674,7 +2990,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       });
 
       // Restore mattress stock if order was not cancelled/returned/pending
-      if (order.status === 'IN_PROCESS' || order.status === 'DELIVERED') {
+      if (isStockDeductedStatus(order.status)) {
         for (const item of order.orderItems) {
           await tx.productVariant.update({
             where: { id: item.variantId },
